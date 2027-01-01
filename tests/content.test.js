@@ -6,13 +6,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { METHODS, CASES } from "../js/lib/content/index.js";
 import { parse, format } from "../js/lib/notation.js";
-import { applyMoves, solved, reorient, IDS, kindOf, stickerHome, occupant } from "../js/lib/cube.js";
+import { applyMoves, solved, reorient, stickers, IDS, kindOf, stickerHome, occupant } from "../js/lib/cube.js";
 import { inverse, mirrorLR, mirrorFR, keyModUAlg, sameEffect, isIdentity } from "../js/lib/algebra.js";
 import { GOALS, pieceSolved, piecesWhere, colourFacing } from "../js/lib/goals.js";
 import { HOLDINGS } from "../js/lib/roles.js";
 import { POS, posIndex } from "../js/lib/rot.js";
 import { twistAt, flipAt, slotName } from "../js/lib/pieces.js";
-import { netChange } from "../js/lib/trace.js";
+import { netChange, topLayerChange } from "../js/lib/trace.js";
 import { sameMove } from "../js/lib/moves.js";
 
 const steps = METHODS.flatMap((m) => m.steps.map((s) => ({ m, s })));
@@ -229,4 +229,85 @@ test("step 7: two repeats for yellow facing right, four for front", () => {
 test("the beginner method turns the cube over with z2: green stays in front", () => {
   assert.equal(step("second-layer").turnOver, "z2");
   assert.ok(sameEffect(parse("x2 y2").moves, parse("z2").moves));
+});
+
+// ── the recognition lines say what the case's own side stickers show ──
+// A side is read facing it, left to right: a bar of three, headlights (the two corners
+// match), a 1×2 block at its left or right end, or none of those.
+const sidesOf = (s) => {
+  const all = stickers(s);
+  return Object.fromEntries(["F", "R", "B", "L"].map((f) => {
+    const [a, b, c] = all.filter((t) => t.face === f && t.row === 0).sort((x, y) => x.col - y.col).map((t) => t.home);
+    return [f, a === b && b === c ? "bar" : a === c ? "headlights" : a === b ? "left" : b === c ? "right" : "none"];
+  }));
+};
+// What each line claims, side by side, next to the words that claim it.
+const PLL_SIDES = {
+  E: [/No headlights anywhere; every side/, "none none none none"],
+  F: [/^One side is a solid bar of three; the other three sides have no headlights and no 1×2 block\.$/, "none none none bar"],
+  Ga: [/^Headlights on the left, and a 1×2 block on the front, at the end away from them\.$/, "right none none headlights"],
+  Gb: [/^Headlights on the left, and a 1×2 block on the right, at its back end\.$/, "none right none headlights"],
+  Gc: [/^Headlights on the left, and a 1×2 block on the back, at the end away from them\.$/, "none none left headlights"],
+  Gd: [/^Headlights on the left, and a 1×2 block on the right, at its front end\.$/, "none left none headlights"],
+  H: [/^Every side has headlights/, "headlights headlights headlights headlights"],
+  Ja: [/^A solid bar of three at the front; facing each other side, a 1×2 block at its left end\.$/, "bar left left left"],
+  Jb: [/^A solid bar of three on the left; facing each other side, a 1×2 block at its right end\.$/, "right right right bar"],
+  Na: [/^Facing each of the four sides, a 1×2 block at its right end\.$/, "right right right right"],
+  Nb: [/^Facing each of the four sides, a 1×2 block at its left end\.$/, "left left left left"],
+  Ra: [/^Headlights on the left, and a 1×2 block on the front, next to them\.$/, "left none none headlights"],
+  Rb: [/^Headlights on the left, and a 1×2 block on the back, next to them\.$/, "none none right headlights"],
+  T: [/^Headlights on the left, and a 1×2 block next to them on both the front and the back\.$/, "left none right headlights"],
+  Ua: [/^One solved side;/, "headlights headlights bar headlights"],
+  Ub: [/^One solved side;/, "headlights headlights bar headlights"],
+  V: [/^No headlights; a 1×2 block on the front and on the left, meeting at the corner between them\.$/, "left none none right"],
+  Y: [/^No headlights; a 1×2 block on the front and on the right, at the ends away from the corner between them\.$/, "left right none none"],
+  Z: [/^Two pairs of adjacent edges swap: every side shows headlights/, "headlights headlights headlights headlights"],
+  Aa: [/headlights on one side/, "left none headlights right"],
+  Ab: [/headlights on one side/, "left headlights none right"],
+};
+test("PLL recognition lines match the side stickers of their own case", () => {
+  const cases = step("pll").cases;
+  assert.equal(Object.keys(PLL_SIDES).length, cases.length);
+  for (const c of cases) {
+    const [words, want] = PLL_SIDES[c.id.slice(4)], got = sidesOf(c.start);
+    assert.match(c.recognition, words, c.id);
+    assert.equal([got.F, got.R, got.B, got.L].join(" "), want, `${c.id}: ${c.recognition}`);
+  }
+  const two = (id) => sidesOf(step("pll2").cases.find((c) => c.id === id).start);
+  assert.equal(two("pll2-corners-headlights").L, "headlights");
+  assert.ok(!Object.values(two("pll2-corners-diagonal")).includes("headlights"));
+});
+test("lines that name a direction agree with the way the pieces go", () => {
+  const ring = [[-1, -1], [0, -1], [1, -1], [1, 0], [1, 1], [0, 1], [-1, 1], [-1, 0]].map(String); // clockwise from above, back left first
+  let named = 0;
+  for (const c of ["pll", "pll2"].flatMap((id) => step(id).cases)) {
+    const said = /cycle (anti)?clockwise/.exec(c.recognition);
+    if (!said) continue;
+    named++;
+    const { cycles } = topLayerChange(c.start, applyMoves(c.start, c.moves));
+    assert.equal(cycles.length, 1, c.id);
+    const at = cycles[0].ps.map((p) => ring.indexOf(String([POS[p][0], POS[p][2]])));
+    const turns = at.reduce((n, a, i) => n + ((at[(i + 1) % at.length] - a + 8) % 8), 0) / 8; // once round clockwise, twice round the other way
+    assert.equal(said[1] ? "anticlockwise" : "clockwise", turns === 1 ? "clockwise" : "anticlockwise", c.id);
+  }
+  assert.equal(named, 6);
+});
+test("the net change is measured on the cube, even when the moves leave it turned", () => {
+  const v = CASES.get("pll-V").case, { cycles, marks } = topLayerChange(v.start, applyMoves(v.start, v.moves));
+  assert.deepEqual(marks, []);
+  assert.deepEqual(cycles.map((c) => [c.kind, c.ps.length]).sort(), [["corner", 2], ["edge", 2]], "one corner swap and one edge swap");
+  const [a, b] = cycles.find((c) => c.kind === "corner").ps.map((p) => POS[p]);
+  assert.ok(a[0] === -b[0] && a[2] === -b[2], "across the diagonal");
+  const start = HOLDINGS.yellowUp, sune = (text) => topLayerChange(start, applyMoves(start, parse(text).moves));
+  assert.deepEqual(sune("R U R' U R U2 R' y"), sune("R U R' U R U2 R'"), "a turn of the whole cube at the end changes nothing");
+});
+test("the yellow cross cases: the edges are up where the words say to hold them", () => {
+  const up = (c) => stickers(c.start).filter((t) => t.face === "U" && (t.row + t.col) % 2 === 1 && t.home === "D").map((t) => slotName(t.pos)[1]).sort().join("");
+  const by = (s, id) => step(s).cases.find((c) => c.id === id);
+  const said = { back: "B", front: "F", left: "L", right: "R" };
+  for (const c of [by("oll2", "oll2-line"), by("oll2", "oll2-l"), by("oll2", "oll2-dot"), by("yellow-cross", "yc-line"), by("yellow-cross", "yc-l"), by("yellow-cross", "yc-dot")]) {
+    const words = `${c.name}. ${c.recognition || ""}`;
+    const want = /dot/i.test(words) ? "" : [...words.matchAll(/\b(back|front|left|right)\b/g)].map((m) => said[m[1]]).sort().join("");
+    assert.equal(up(c), want, `${c.id}: ${words}`);
+  }
 });

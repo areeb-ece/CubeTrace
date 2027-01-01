@@ -1,6 +1,6 @@
 // What moves did: per move, which pieces went where and how their twist or flip changed;
 // for a whole sequence, the net change as cycles of positions.
-import { IDS, kindOf, clone, turn } from "./cube.js";
+import { IDS, kindOf, clone, turn, turnedLike } from "./cube.js";
 import { twistAt, flipAt } from "./pieces.js";
 import { POS } from "./rot.js";
 
@@ -55,10 +55,12 @@ export function netChange(a, b) {
  * it ({ kind, ps }: positions, each piece going to the next, the last to the first) and
  * the twisted corners and flipped edges ({ pos, kind, twist }: pos is where the piece was,
  * twist 1 or 2 thirds clockwise for a corner, 1 for an edge). Cycles and pieces that leave
- * the layer are left out: they belong to the layers below.
+ * the layer are left out: they belong to the layers below. Places are places on the cube:
+ * moves that leave the whole cube turned (V perm's d') are compared as if it were turned
+ * back.
  */
 export function topLayerChange(a, b) {
-  const { changed, cycles } = netChange(a, b), top = (p) => POS[p][1] === 1;
+  const { changed, cycles } = netChange(a, turnedLike(b, a)), top = (p) => POS[p][1] === 1;
   return {
     cycles: cycles.filter((c) => c.every(top)).map((ps) => ({ kind: kindOf(ps[0]), ps })),
     marks: changed.filter((c) => c.twist && top(c.from) && top(c.to)).map((c) => ({ pos: c.from, kind: kindOf(c.id), twist: c.twist })),

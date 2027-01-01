@@ -76,7 +76,7 @@ async function open(viewport, init, { learn, ...more } = {}) {
 const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + ".png") });
 
 // ── the canvases ──
-const NET = '.view[data-view="net"] canvas', CUBE = '.view[data-view="cube"] canvas';
+const NET = '.view[data-view="net"] canvas', LL = '.view[data-view="ll"] canvas', CUBE = '.view[data-view="cube"] canvas';
 const hex = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 // The colour at the middle of sticker (row, col) of a face on the net, found with the same
 // layout code the view draws with.
@@ -396,7 +396,6 @@ try {
   // ── roles: what matters is in colour, the rest is grey ──
   {
     const { page, clean } = await open({ width: 1440, height: 900 });
-    const LL = '.view[data-view="ll"] canvas';
     assert.ok((await painted(page, LL)) > 1000, "the last-layer panel isn't blank");
     assert.equal(await page.$eval("#roleSet", (s) => s.value), "all", "everything is shown by default");
     assert.equal(await page.$$eval("#roleSet option", (o) => o.length), 12);
@@ -806,6 +805,17 @@ try {
     await settle(page);
     assert.equal(await page.$eval("#moves", (t) => t.value), "");
     await assertSolvedNet(page, "after Reset");
+    // moves that were written come back after Scramble and Reset; a scramble nobody touched isn't kept
+    await typeMoves(page, "R U R' // mine");
+    await page.click("#btnScramble");
+    await page.click("#btnScramble");
+    await page.click("#btnClearMoves");
+    await settle(page);
+    await page.click("#btnPutBack");
+    await settle(page);
+    assert.equal(await page.$eval("#moves", (t) => t.value), "R U R' // mine");
+    assert.ok(await page.isHidden("#btnPutBack"));
+    await typeMoves(page, "");
 
     // the twist ledger on demand: four corners and two totals, from the engine's numbers
     assert.ok(await page.isHidden("#ledger"));
@@ -839,8 +849,16 @@ try {
     await frame(page);
     assert.ok(await page.isHidden("#pbar"), "the questions are Predict's alone");
     assert.ok(await page.isHidden("#ledger"), "and the ledger is for step 7");
+    // the net change was left on: its arrows are the answer, so they wait until the end
+    await page.click('.view[data-view="ll"] .ll-bar button');
+    await frame(page);
+    assert.equal(await page.getAttribute(LL, "data-change"), "on");
     await page.click('#modeSeg [data-mode="predict"]');
     await frame(page);
+    assert.equal(await page.getAttribute(LL, "data-change"), "off", "no arrows while a question is open");
+    await page.click('.view[data-view="ll"] .ll-bar button', { force: true }); // aria-disabled
+    await frame(page);
+    assert.equal(await page.getAttribute(LL, "data-change"), "off", "nor by asking for them");
     assert.equal(await page.getAttribute('#modeSeg [data-mode="predict"]', "aria-checked"), "true");
     assert.ok(await page.isVisible("#pbar"));
     assert.ok(await page.isHidden("#btnPlay"), "Predict decides when the cube turns");
@@ -932,6 +950,7 @@ try {
     await next();
     assert.match(await page.textContent("#pQuestion"), /whole case/);
     assert.equal(await page.textContent("#pNext"), "Again");
+    assert.equal(await page.getAttribute(LL, "data-change"), "on", "the questions are over: the arrows are back");
     assert.equal(await targetAttr(NET), "");
     assert.equal(await page.getAttribute(SIDE, "data-goal"), "met", "the case played through to its goal");
     // choosing another case starts the questions again, and the streak carries on
@@ -948,6 +967,9 @@ try {
 
     // Learn again: the questions go, the playback controls come back
     await page.click('#modeSeg [data-mode="learn"]');
+    await frame(page);
+    assert.equal(await page.getAttribute(LL, "data-change"), "on");
+    await page.click('.view[data-view="ll"] .ll-bar button');
     await frame(page);
     assert.ok(await page.isHidden("#pbar"));
     assert.ok(await page.isVisible("#btnPlay"));

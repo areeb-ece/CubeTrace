@@ -9,7 +9,7 @@ import { llLayout, llCell, llCentre } from "../lib/layout2d.js";
 import { POS } from "../lib/rot.js";
 import { idAt } from "../lib/cells.js";
 import { BODY } from "../palette.js";
-import { h } from "../ui.js";
+import { h, block, isBlocked } from "../ui.js";
 import { mountCanvas } from "./canvas.js";
 import { canvasName } from "../lib/describe.js";
 import { arrow } from "./draw.js";
@@ -115,24 +115,29 @@ export function paintLL(g, state, o = {}) {
   ctx.restore();
 }
 
+// Is the net change on show? Not while a question is open in Predict: its arrows are the answer.
+const asking = (s) => !!s.predict && s.predict.phase !== "done";
+const showsChange = (s) => s.opts.netChange && !asking(s);
+
 /** What the page draws for store state s: { state, props } for paintLL. */
 export function llProps(s) {
-  const states = s.trace.states, on = s.opts.netChange;
+  const states = s.trace.states, on = showsChange(s);
   const state = on ? states[0] : s.state;
   return { state, props: { look: look(s, state), letters: s.opts.letters, change: on ? topLayerChange(states[0], states[states.length - 1]) : null } };
 }
 
+const TOGGLE_HELP = "Show the start of the moves and what they do to this layer, all at once";
 const LL_HELP = "Seen from above, front at the bottom: the up face and the side stickers of the top layer.";
 
 export function mountLL(el, store) {
-  const toggle = h("button", { type: "button", "aria-pressed": "false", title: "Show the start of the moves and what they do to this layer, all at once", text: "Net change" });
+  const toggle = h("button", { type: "button", "aria-pressed": "false", title: TOGGLE_HELP, text: "Net change" });
   el.append(h("div", { class: "ll-bar" }, h("div", { class: "sd-seg" }, toggle)));
-  toggle.addEventListener("click", () => store.set("opts", { ...store.state.opts, netChange: !store.state.opts.netChange }));
+  toggle.addEventListener("click", () => !isBlocked(toggle) && store.set("opts", { ...store.state.opts, netChange: !store.state.opts.netChange }));
   const view = mountCanvas(el, store, (g, s) => { const f = llProps(s); paintLL(g, f.state, f.props); }, canvasName("Last layer", "", 0, 0, 0, LL_HELP));
   const { canvas } = view;
   const idUnder = (e) => {
     const s = store.state, r = canvas.getBoundingClientRect(), l = llLayout(r.width, r.height), x = e.clientX - r.left, y = e.clientY - r.top;
-    const state = s.opts.netChange ? s.trace.states[0] : s.state;
+    const state = showsChange(s) ? s.trace.states[0] : s.state;
     for (const st of stickers(state)) {
       const c = llCell(l, st.face, st.row, st.col);
       if (c && x >= c.x && x <= c.x + c.w && y >= c.y && y <= c.y + c.h) return idAt(state, st.face, st.row, st.col);
@@ -144,10 +149,12 @@ export function mountLL(el, store) {
   canvas.addEventListener("pointerleave", () => { if (store.state.hover != null) store.set("hover", null); });
   canvas.addEventListener("click", (e) => { const id = idUnder(e); if (id != null) store.set("track", store.state.track === id ? null : id); });
   return {
-    relabel(name, s) { view.setLabel(canvasName("Last layer", name, s.play.index, s.play.t, s.seq.n, LL_HELP + (s.opts.netChange ? " It shows the start of the moves and what they do to this layer." : ""))); },
+    relabel(name, s) { view.setLabel(canvasName("Last layer", name, s.play.index, s.play.t, s.seq.n, LL_HELP + (showsChange(s) ? " It shows the start of the moves and what they do to this layer." : ""))); },
     update(s) {
-      toggle.setAttribute("aria-pressed", String(!!s.opts.netChange));
-      canvas.dataset.change = s.opts.netChange ? "on" : "off";
+      toggle.setAttribute("aria-pressed", String(showsChange(s)));
+      block(toggle, asking(s) ? "Shown again after the last question: it would give the answer away" : "");
+      if (!asking(s)) toggle.title = TOGGLE_HELP;
+      canvas.dataset.change = showsChange(s) ? "on" : "off";
       view.draw();
     },
   };

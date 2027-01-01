@@ -245,8 +245,32 @@ const predict = mountPredict({
 });
 
 // ── Explore's own buttons ──
-document.getElementById("btnScramble").addEventListener("click", () => { clearTimeout(typing); box.value = scramble(cryptoRandom); readMoves(); });
-document.getElementById("btnClearMoves").addEventListener("click", () => { clearTimeout(typing); box.value = ""; readMoves(); });
+// Scramble and Reset replace what is in the box. Moves the visitor wrote can be put back;
+// a scramble nobody has added to isn't worth keeping.
+const putBack = document.getElementById("btnPutBack");
+let written = "", rolled = "";
+function replaceMoves(text) {
+  clearTimeout(typing);
+  if (box.value.trim() && box.value !== rolled) written = box.value;
+  box.value = text;
+  putBack.hidden = !written;
+  readMoves();
+}
+document.getElementById("btnScramble").addEventListener("click", () => {
+  const next = scramble(cryptoRandom);
+  replaceMoves(next); // compares the box with the last scramble, so that is noted afterwards
+  rolled = next;
+});
+document.getElementById("btnClearMoves").addEventListener("click", () => replaceMoves(""));
+putBack.addEventListener("click", () => {
+  const was = written;
+  written = "";
+  clearTimeout(typing);
+  box.value = was;
+  readMoves();
+  putBack.hidden = true;
+  box.focus();
+});
 
 let learningOn = false; // is the lesson panel the one in use (Learn or Predict)?
 function setMode(next) {
