@@ -106,9 +106,11 @@ const centreHome = (s, at, face) => stickerHome(s, at[posIndex(NORMALS[face])], 
  * The same state with the whole cube turned so every centre is home again. Algorithms
  * with rotations or slices (x, d, M) leave the cube turned; comparing states needs this.
  */
-export function reorient(s) {
+export const reorient = (s) => turnedLike(s, solved());
+/** The state s with the whole cube turned so its centres are where a's are. */
+export function turnedLike(s, a) {
   for (let r = 0; r < 24; r++) {
-    if (!CENTRE_IDS.every((id) => PERM[r][s.pos[id]] === id)) continue;
+    if (!CENTRE_IDS.every((id) => PERM[r][s.pos[id]] === a.pos[id])) continue;
     const t = clone(s);
     for (const id of IDS) { t.pos[id] = PERM[r][s.pos[id]]; t.ori[id] = MUL[r][s.ori[id]]; }
     return t;

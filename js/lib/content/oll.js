@@ -45,6 +45,6 @@ export const OCLL_NAMES = { 21: "H", 22: "Pi", 23: "Headlights", 24: "T", 25: "B
 /** 2-look OLL: the edges first (three cases), then the corners (the seven cross cases). */
 export const OLL_2LOOK_EDGES = [
   { id: "line", name: "Line", alg: "F R U R' U' F'", recognition: "Two opposite yellow edges up: hold the line left to right." },
-  { id: "l", name: "L shape", alg: "f R U R' U' f'", recognition: "Two adjacent yellow edges up: hold them at the back and left." },
+  { id: "l", name: "L shape", alg: "f R U R' U' f'", recognition: "Two adjacent yellow edges up: hold them at the front and right." },
   { id: "dot", name: "Dot", alg: "F R U R' U' F' f R U R' U' f'", same: 2, recognition: "No yellow edge up: the line algorithm, then the L one." },
 ];
