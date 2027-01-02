@@ -4,7 +4,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { ROTS, MUL, INV } from "../js/lib/rot.js";
 import { solved, applyMoves, equal, stickers, centres, isSolved, IDS } from "../js/lib/cube.js";
-import { parseMoves, parse, format, NotationError } from "../js/lib/notation.js";
+import { parseMoves, parse, format, NotationError, MAX_MOVES } from "../js/lib/notation.js";
 import { inverse, mirrorLR, mirrorFR, sameEffect, isIdentity, caseOf } from "../js/lib/algebra.js";
 import { describe, slotName, pieceName, posOf } from "../js/lib/pieces.js";
 import { trace, netChange } from "../js/lib/trace.js";
@@ -171,4 +171,21 @@ test("the top layer's net change: a U turn is two 4-cycles; a Sune is one corner
   // an edge flip marks the edge (M2' style flips aside, f R f' flips UF and more): any edge mark has twist 1
   const flip = topLayerChange(start, applyMoves(start, parseMoves("F U F'")));
   for (const m of flip.marks) assert.ok(m.kind === "edge" ? m.twist === 1 : m.twist === 1 || m.twist === 2);
+});
+
+test("repeats that multiply past the limit are refused, not run or left to overflow", () => {
+  // each group is within 1 to 999 on its own: it is the product that froze or crashed the page
+  for (const text of ["((R U)999)99", "(((R U)999)999)999", "((((R)999)999)999)999", "(R U)999 ".repeat(20), "R ".repeat(MAX_MOVES + 1), "(R U2) ((R U)999)99"]) {
+    assert.throws(() => parse(text), (e) => e instanceof NotationError && e.message.includes(MAX_MOVES.toLocaleString("en")) && e.at >= 0 && e.at < text.length, text.slice(0, 30));
+  }
+  assert.throws(() => parse("(R U2) ((R U)999)99"), (e) => e.at === 7, "it points at the group that goes over");
+  // what fits still plays, right up to the limit
+  assert.equal(parse("((R U)99)99").moves.length, 19602);
+  assert.equal(parse("((R U)100)100").moves.length, MAX_MOVES);
+  assert.equal(parse("(R U R' U')999").moves.length, 3996);
+});
+
+test("brackets nested too deep are refused with a message", () => {
+  for (const text of ["(".repeat(30000), "(".repeat(30000) + "R" + ")".repeat(30000)]) assert.throws(() => parse(text), (e) => e instanceof NotationError && /inside/.test(e.message));
+  assert.equal(parse("(".repeat(20) + "R" + ")".repeat(20)).moves.length, 1);
 });

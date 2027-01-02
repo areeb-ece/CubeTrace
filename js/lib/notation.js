@@ -10,6 +10,13 @@ export class NotationError extends Error {
   constructor(at, message) { super(message); this.name = "NotationError"; this.at = at; }
 }
 
+/**
+ * The most moves one text may expand to. Repeats multiply, so a few brackets can ask for
+ * millions of moves: past this the page would freeze, or run out of stack.
+ */
+export const MAX_MOVES = 20000;
+const MAX_DEPTH = 100; // brackets inside brackets
+
 const PRIMES = "'’′`";
 
 /**
@@ -31,6 +38,7 @@ export function parse(text) {
     while (i < n && /\d/.test(text[i])) i++;
     return s === i ? 1 : Number(text.slice(s, i));
   }
+  const tooMany = (at) => new NotationError(at, `That makes more than ${MAX_MOVES.toLocaleString("en")} moves. Use smaller repeat counts.`);
   function seq(depth) {
     const moves = [], spans = [];
     for (;;) {
@@ -45,6 +53,7 @@ export function parse(text) {
         return { moves, spans };
       }
       if (c === "(") {
+        if (depth >= MAX_DEPTH) throw new NotationError(start, `More than ${MAX_DEPTH} brackets are open inside each other. Remove some.`);
         i++;
         const inner = seq(depth + 1);
         i++; // the )
@@ -52,6 +61,7 @@ export function parse(text) {
         const times = count();
         if (times < 1 || times > 999) throw new NotationError(start, `A group can repeat 1 to 999 times, not ${times}.`);
         if (!inner.moves.length) throw new NotationError(start, "This group ( ) has no moves in it.");
+        if (moves.length + inner.moves.length * times > MAX_MOVES) throw tooMany(start);
         for (let k = 0; k < times; k++) { moves.push(...inner.moves); spans.push(...inner.spans); }
         continue;
       }
@@ -78,6 +88,7 @@ export function parse(text) {
       }
       if (/\d/.test(text[i] || "")) throw new NotationError(i, `"${text.slice(start, i + 1)}": a move turns once (no suffix), twice (2) or back (').`);
       if (/[A-Za-z]/.test(text[i] || "") && !(text[i] in BASE)) throw new NotationError(i, `"${text[i]}" isn't a move. Faces are U D L R F B, slices M E S, rotations x y z, wide moves Rw or r.`);
+      if (moves.length >= MAX_MOVES) throw tooMany(start);
       moves.push(move(name, amount, w));
       spans.push([start, i]);
     }

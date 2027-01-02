@@ -1,103 +1,91 @@
 // Small DOM helpers. Nothing here writes a style attribute: sizes and positions go
-// through el.style.setProperty, as in the other tools.
+// through el.style.setProperty, which the page's security policy allows.
+import { BODY, STICKERS, CUTS } from "./palette.js";
+import { facesAt } from "./lib/pieces.js";
+
 const SVGNS = "http://www.w3.org/2000/svg";
 
 function put(el, props) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
-    if (k === "class") el.setAttribute("class", v);
-    else if (k === "text") el.textContent = v;
+    if (k === "text") el.textContent = v;
     else if (k === "on") for (const [ev, fn] of Object.entries(v)) el.addEventListener(ev, fn);
     else if (k === "vars") for (const [p, val] of Object.entries(v)) el.style.setProperty(p, val);
     else if (k in el && !k.includes("-") && typeof v !== "string") el[k] = v;
     else el.setAttribute(k, v === true ? "" : v);
   }
 }
-function kids(el, list) {
-  for (const c of list.flat(Infinity)) {
-    if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
-  }
-  return el;
-}
 /** h("div", { class: "x", on: { click } }, child, "text", [more]) */
 export function h(tag, props, ...children) {
   const el = document.createElement(tag);
   put(el, props);
-  return kids(el, children);
+  for (const c of children.flat(Infinity)) if (c != null && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
 }
-export const clear = (el) => { el.replaceChildren(); return el; };
+/** A button. Most of the page is made of them. */
+export const button = (props, ...children) => h("button", { type: "button", ...props }, ...children);
+const svg = (tag, attrs, ...children) => {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  el.append(...children);
+  return el;
+};
 
-// One stroked icon set, drawn here rather than borrowed from text glyphs.
+// One icon set. d is filled, l is stroked; circles are [cx, cy, r, stroked].
 const ICONS = {
-  play: { d: "M8 5.5v13l11-6.5z", fill: true },
-  pause: { d: "M8.5 5.5v13M15.5 5.5v13" },
-  prev: { d: "M7 5.5v13M18 5.5l-9 6.5 9 6.5z" },
-  next: { d: "M17 5.5v13M6 5.5l9 6.5-9 6.5z" },
-  close: { d: "M6.5 6.5l11 11M17.5 6.5l-11 11" },
-  max: { d: "M5 5h14v14H5z" },
-  restore: { d: "M8.5 8.5H19V19H8.5zM5 15.5V5h10.5" },
-  more: { d: "M6 12h.01M12 12h.01M18 12h.01", w: 3 },
-  check: { d: "M5 12.5l4.5 4.5L19 7" },
-  minus: { d: "M6 12h12" },
-  plus: { d: "M6 12h12M12 6v12" },
-  home: { d: "M4 12l8-7 8 7M6.5 10.5V19h11v-8.5" },
+  play: { d: "M7 4.5v15l12-7.5z" }, pause: { d: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z" },
+  back: { l: "M15.5 5 8 12l7.5 7" }, down: { l: "M6 9.5l6 6 6-6" }, close: { l: "M6 6l12 12M18 6 6 18" }, tick: { l: "M5 12.5l5 5L19 7.5" },
+  again: { l: "M18.5 12a6.5 6.5 0 1 1-2-4.7M17 3.5v4.3h-4.3" }, swap: { l: "M4 9h13l-3.5-4M20 15H7l3.5 4" },
+  more: { c: [[5, 12, 1.9], [12, 12, 1.9], [19, 12, 1.9]] }, sliders: { l: "M4 7h9M19 7h1M4 17h1M11 17h9", c: [[16, 7, 2.6, 1], [8, 17, 2.6, 1]] },
+  sun: { c: [[12, 12, 4.5]], l: "M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3 7 7M17 17l1.7 1.7M18.7 5.3 17 7M7 17l-1.7 1.7" },
+  moon: { d: "M19.5 14.5A8 8 0 0 1 9.5 4.5a8 8 0 1 0 10 10z" },
 };
 export function icon(name) {
-  const i = ICONS[name], svg = document.createElementNS(SVGNS, "svg"), path = document.createElementNS(SVGNS, "path");
-  for (const [k, v] of Object.entries({ class: "ico", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", "stroke-width": i.w ?? 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", focusable: "false" })) svg.setAttribute(k, v);
-  path.setAttribute("d", i.d);
-  if (i.fill) path.setAttribute("fill", "currentColor");
-  svg.append(path);
-  return svg;
+  const i = ICONS[name], el = svg("svg", { class: "ico", viewBox: "0 0 24 24", "aria-hidden": "true" });
+  if (i.d) el.append(svg("path", { d: i.d }));
+  if (i.l) el.append(svg("path", { d: i.l, "data-line": "" }));
+  for (const [cx, cy, r, line] of i.c || []) el.append(svg("circle", { cx, cy, r, ...(line ? { "data-line": "" } : {}) }));
+  return el;
 }
 
-// One menu for the whole page: a popover, so Escape and a click elsewhere close it and
-// it sits above everything without a z-index. Whichever button opened it owns it.
-let pop = null, list = null, owner = null;
-function menuEl() {
-  if (pop) return pop;
-  list = h("ul", { class: "sd-nav" });
-  pop = h("div", { class: "menu", role: "menu", popover: "auto" }, list);
-  document.body.append(pop);
-  pop.addEventListener("toggle", (e) => {
-    const isOpen = e.newState === "open";
-    owner?.setAttribute("aria-expanded", String(isOpen));
-    if (!isOpen && pop.contains(document.activeElement)) owner?.focus();
+/** Stickers laid flat and joined: a piece's tag, or one colour's. size: a sticker's side in pixels. */
+function tagOf(homes, size) {
+  const w = homes.length * 20 + 2, el = svg("svg", { class: "tag", viewBox: `0 0 ${w} 22`, width: (w * size) / 20, height: (22 * size) / 20, "aria-hidden": "true" }, svg("rect", { width: w, height: 22, rx: 5, fill: BODY }));
+  homes.forEach((home, i) => {
+    const x = 2 + i * 20, cx = x + 9, cut = CUTS[home];
+    el.append(svg("rect", { x, y: 2, width: 18, height: 18, rx: 3, fill: STICKERS[home] }));
+    if (cut === "dot") el.append(svg("circle", { cx, cy: 11, r: 2, fill: BODY }));
+    else for (const [a, b, c, d] of cut) el.append(svg("path", { d: `M${cx + a * 20} ${11 - b * 20}L${cx + c * 20} ${11 - d * 20}`, stroke: BODY, "stroke-width": 1.8, "stroke-linecap": "round" }));
   });
-  pop.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp" && e.key !== "Home" && e.key !== "End") return;
-    const all = [...list.querySelectorAll("button:not(:disabled)")], i = all.indexOf(document.activeElement);
-    const next = e.key === "Home" ? 0 : e.key === "End" ? all.length - 1 : (i + (e.key === "ArrowDown" ? 1 : -1) + all.length) % all.length;
-    all[next]?.focus();
-    e.preventDefault();
-  });
-  return pop;
+  return el;
 }
+export const tag = (id, size = 16) => tagOf(facesAt(id), size);
+export const colourTag = (home, size = 20) => tagOf([home], size);
+
 /**
- * Makes button open a menu. items() is called each time and returns
- * [{ label, run, checked?, disabled? }]; a checked value (true or false) makes the
- * item a tick box.
+ * Rebuilds el's children only when `key` changes, and keeps the keyboard where it was: on
+ * the control with the same data-k, else on the one marked data-main.
  */
-export function attachMenu(button, items) {
-  button.setAttribute("aria-haspopup", "menu");
-  button.setAttribute("aria-expanded", "false");
-  button.addEventListener("click", () => {
-    const el = menuEl();
-    if (el.matches(":popover-open")) { const mine = owner === button; el.hidePopover(); if (mine) return; }
-    owner = button;
-    clear(list);
-    for (const it of items()) {
-      const b = h("button", { type: "button", role: it.checked == null ? "menuitem" : "menuitemcheckbox", "aria-checked": it.checked == null ? null : String(it.checked), disabled: !!it.disabled },
-        it.checked == null ? null : icon("check"), h("span", { text: it.label }));
-      b.addEventListener("click", () => { el.hidePopover(); it.run(); });
-      list.append(h("li", null, b));
-    }
-    el.showPopover();
-    const r = button.getBoundingClientRect(), w = el.offsetWidth, ph = el.offsetHeight;
-    el.style.setProperty("left", Math.max(8, Math.min(r.left, innerWidth - w - 8)) + "px");
-    el.style.setProperty("top", (r.bottom + ph + 12 > innerHeight && r.top - ph - 4 > 0 ? r.top - ph - 4 : r.bottom + 4) + "px");
-    list.querySelector("button:not(:disabled)")?.focus();
+const keys = new WeakMap();
+export function fill(el, key, build) {
+  if (keys.get(el) === key) return false;
+  keys.set(el, key);
+  const held = el.contains(document.activeElement) ? document.activeElement : null, k = held?.dataset.k;
+  el.replaceChildren(...[build()].flat(Infinity).filter((c) => c != null && c !== false));
+  if (held) ((k && el.querySelector(`[data-k="${CSS.escape(k)}"]:not(:disabled)`)) || el.querySelector("[data-main]:not(:disabled)") || el.querySelector("button:not(:disabled)"))?.focus({ preventScroll: true });
+  return true;
+}
+
+/** A row of controls that is one Tab stop: left and right (Home, End) move along it. */
+export function oneStop(row) {
+  row.addEventListener("keydown", (e) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const all = [...row.querySelectorAll("button:not(:disabled)")], i = all.indexOf(document.activeElement);
+    const to = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: all.length - 1 }[e.key];
+    if (i < 0 || to == null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    all[to]?.focus();
   });
 }
 
@@ -105,36 +93,15 @@ export function attachMenu(button, items) {
 export const storage = {
   get(key) { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } },
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* private mode, or full */ } },
-  remove(key) { try { localStorage.removeItem(key); } catch (e) { /* same */ } },
 };
 
-/**
- * Makes a radiogroup of buttons one tab stop: the checked one is in the Tab order, the
- * arrow keys (and Home/End) move to a neighbour and choose it, as a native radio group does.
- */
-export function rovingRadios(group) {
-  const radios = () => [...group.querySelectorAll('[role="radio"]:not(:disabled)')];
-  const sync = () => {
-    const all = radios(), on = all.find((b) => b.getAttribute("aria-checked") === "true") || all[0];
-    for (const b of all) b.tabIndex = b === on ? 0 : -1;
-  };
-  group.addEventListener("keydown", (e) => {
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    const all = radios(), i = all.indexOf(document.activeElement);
-    const to = { ArrowRight: i + 1, ArrowDown: i + 1, ArrowLeft: i - 1, ArrowUp: i - 1, Home: 0, End: all.length - 1 }[e.key];
-    if (i < 0 || to == null) return;
-    const b = all[(to + all.length) % all.length];
-    b.focus();
-    b.click();
-    e.preventDefault();
-  });
-  new MutationObserver(sync).observe(group, { attributes: true, attributeFilter: ["aria-checked", "disabled"], subtree: true, childList: true });
-  sync();
+/** A canvas sized to its box at the screen's sharpness, cleared and ready: { ctx, w, h }, or null while it has no size. */
+export function surface(canvas, w = canvas.clientWidth, h = canvas.clientHeight) {
+  if (!w || !h) return null;
+  const d = Math.min(3, devicePixelRatio || 1), W = Math.round(w * d), H = Math.round(h * d);
+  if (canvas.width !== W || canvas.height !== H) { canvas.width = W; canvas.height = H; }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(d, 0, 0, d, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
 }
-
-/** A button that can't be used right now but stays reachable: aria-disabled, and title says why ("" to enable). */
-export function block(button, reason) {
-  button.setAttribute("aria-disabled", String(!!reason));
-  if (reason) button.title = reason; else button.removeAttribute("title");
-}
-export const isBlocked = (button) => button.getAttribute("aria-disabled") === "true";

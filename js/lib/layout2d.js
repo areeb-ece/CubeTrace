@@ -6,17 +6,17 @@
 export const NET_FACES = { U: [1, 0], L: [0, 1], F: [1, 1], R: [2, 1], B: [3, 1], D: [1, 2] };
 
 const GAP = 0.12;   // between stickers, in stickers
-const FACE_GAP = 0.5; // between faces, in stickers: also the strip above the net that holds the face names
+const FACE_GAP = 0.5; // between faces, in stickers
 const COLS = 4, ROWS = 3;
 
 /**
  * The net fitted and centred in a w × h box with `margin` to spare.
  * cell is a sticker's side, gap the space between stickers, faceGap the space between
- * faces; (x0, y0) is the top-left of the whole drawing (name strip included).
+ * faces; (x0, y0) is the top-left of the whole drawing.
  */
 export function netLayout(w, h, margin = Math.max(6, 0.03 * Math.min(w, h))) {
   const face = 3 + 2 * GAP;
-  const across = COLS * face + (COLS - 1) * FACE_GAP, down = ROWS * face + (ROWS - 1) * FACE_GAP + FACE_GAP;
+  const across = COLS * face + (COLS - 1) * FACE_GAP, down = ROWS * face + (ROWS - 1) * FACE_GAP;
   const cell = Math.max(1, Math.min((w - 2 * margin) / across, (h - 2 * margin) / down));
   const gap = GAP * cell, faceGap = FACE_GAP * cell;
   const width = across * cell, height = down * cell;
@@ -29,7 +29,7 @@ export function netCell(l, face, row, col) {
   const faceSide = 3 * l.cell + 2 * l.gap;
   return {
     x: l.x0 + fc * (faceSide + l.faceGap) + col * pitch,
-    y: l.y0 + l.faceGap + fr * (faceSide + l.faceGap) + row * pitch,
+    y: l.y0 + fr * (faceSide + l.faceGap) + row * pitch,
     size: l.cell,
   };
 }
@@ -67,7 +67,7 @@ export function stepCell(cells, from, dx, dy) {
 // top layer as strips round it, as OLL and PLL sheets draw them. F is at the bottom, so
 // it is the view from above with the front towards you.
 const LL_STRIP = 0.4;  // a strip's thickness, in stickers
-const LL_OFF = 0.22;   // the space between the square and its strips
+const LL_OFF = 0.18;   // the space between the square and its strips
 const LL_ACROSS = 3 + 2 * GAP + 2 * (LL_OFF + LL_STRIP);
 
 /**

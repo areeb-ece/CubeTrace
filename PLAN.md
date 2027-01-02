@@ -1,5 +1,11 @@
 # Cube Trace: plan
 
+> **The page was redesigned after this plan.** `PRODUCT.md` has the design now, and the
+> approved proposal is `design-briefs/proposals/cube-trace/` in `design-overhaul`. Still
+> current: D1, D2, D4, D5, D6, and sections 5 (engine), 10 (how content is checked) and 14.
+> Replaced: D3 (sticker colours and marks), D7 to D9, and sections 3, 4, 6 to 9, which
+> describe the docked panels, the shared design files and the Predict mode.
+
 Status: **approved and built.** Approved on 2026-11-19 ("go ahead with the plan") with
 the recommended option for every decision, D1 to D9; all ten milestones are done.
 Section 14 lists what changed while building.

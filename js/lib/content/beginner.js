@@ -30,7 +30,7 @@ export const BEGINNER = {
         { id: "wco-down", name: "White facing down", parts: [p("R' D' R D", "trigger", "Each repeat turns the corner a third of a turn…"), p("R' D' R D", "trigger", "…so white facing down takes three…"), p("R' D' R D", "trigger", "…and the third one puts it in.")] },
         { id: "wco-front", name: "White facing front", parts: [p("R' D' R D", "trigger", "Five repeats: white comes round the corner one third at a time."), p("R' D' R D", "trigger", ""), p("R' D' R D", "trigger", ""), p("R' D' R D", "trigger", ""), p("R' D' R D", "trigger", "The fifth sets it in place.")] },
       ],
-      also: "The same four moves finish the cube in step 7, twisting the last corners.",
+      also: "The same four moves finish the cube in the last step, twisting the last corners.",
     },
     {
       id: "second-layer", name: "Second layer", holding: "yellowUp", turnOver: "z2", roles: "second-layer", goal: "second-layer",
@@ -72,7 +72,7 @@ export const BEGINNER = {
         { id: "yt-front", name: "Yellow facing front", goal: "corner-ufr", from: "(R' D' R D)4 U (R' D' R D)2 U'", parts: [p("R' D' R D", "trigger", "Four repeats: the corner needs two thirds of a turn the other way."), p("R' D' R D", "trigger", ""), p("R' D' R D", "trigger", ""), p("R' D' R D", "trigger", "Yellow is up; now only U.")] },
         { id: "yt-two", name: "Two corners twisted", parts: [p("(R' D' R D)2", "trigger", "The first corner: two repeats. The lower layers are now out of place…"), p("U", null, "…bring the second corner to the same spot with U alone…"), p("(R' D' R D)4", "trigger", "…four repeats twist it the other way and give the lower layers back…"), p("U'", null, "…and U' lines the top up.")] },
       ],
-      also: "The same four moves as step 2: there they put a corner in, here they only twist one.",
+      also: "The same four moves as White corners: there they put a corner in, here they only twist one.",
     },
   ],
 };

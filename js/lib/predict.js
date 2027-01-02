@@ -42,3 +42,14 @@ export const verdict = (right, target, answer) => `${right ? "Right" : "Not quit
 
 /** The question, in words. */
 export const question = (target) => `Where will the ${pieceName(target)} go?`;
+
+/**
+ * The piece to ask about for the moves from index `from` to `to` of a run (run.js): the one
+ * being followed when it moves, else another the step is about, else any that moves.
+ */
+export function askAbout(run, follow, from, to) {
+  const a = run.states[from], b = run.states[to];
+  if (a.pos[follow] !== b.pos[follow]) return follow;
+  const matter = movers(a, b).filter((id) => run.matter.includes(id));
+  return matter.length ? matter[from % matter.length] : pickTarget(a, b, run.roleOf, from);
+}

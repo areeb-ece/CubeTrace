@@ -38,6 +38,12 @@ export const ROLE_SETS = {
   pll: { holding: "yellowUp", spec: (p) => (top(p) ? "focus" : "kept") },
 };
 
+/** What each set is called where the visitor chooses one. */
+export const ROLE_NAMES = {
+  all: "All pieces", "white-cross": "White cross", "white-corners": "White corners", "second-layer": "Second layer", "yellow-cross": "Yellow cross",
+  "yellow-edges": "Yellow edges", "yellow-corners": "Yellow corners", cross: "CFOP cross", f2l: "F2L pair (right slot)", "f2l-left": "F2L pair (left slot)", oll: "OLL", pll: "PLL",
+};
+
 /** Role of every cubie id, as an array indexed by id (centres: "centre"). */
 export function roles(name) {
   const set = ROLE_SETS[name];

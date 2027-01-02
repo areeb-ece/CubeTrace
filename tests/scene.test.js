@@ -4,9 +4,12 @@
 // level with the turning slab.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildScene, pick, dragMove } from "../js/lib/scene.js";
+import {
+  buildScene, buildPanes, pick, dragMove, projector, cameraBasis, projectPoint, rotateAbout, moveAngle, hull, silhouette,
+  slotOutline, slotCells, turnedAway, turnArrow, hop, spine, DEFAULT_CAMERA, GAP, LIFT,
+} from "../js/lib/scene.js";
 import { stickers, NORMALS } from "../js/lib/cube.js";
-import { POS } from "../js/lib/rot.js";
+import { POS, posIndex } from "../js/lib/rot.js";
 import { moveText } from "../js/lib/moves.js";
 import { solved, applyMoves } from "../js/lib/cube.js";
 import { parseMoves } from "../js/lib/notation.js";
@@ -37,8 +40,8 @@ test("the polygon painted last is the nearest one, at every sample", () => {
   let checked = 0;
   for (const mv of ["R", "U'", "F2", "M", "E'", "S", "r", "d", "x", "L'", "B"]) {
     const move = parseMoves(mv)[0];
-    for (const t of [0, 0.4, 0.8]) for (const camera of cameras) {
-      const polys = buildScene(scrambled, { turn: { move, t }, camera });
+    for (const [t, rise] of [[0, 0], [0, GAP], [0.4, GAP + LIFT], [0.8, GAP + LIFT]]) for (const camera of cameras) {
+      const polys = buildScene(scrambled, { turn: { move, t, rise }, view: projector({ camera }) });
       for (let i = 0; i <= 24; i++) for (let j = 0; j <= 24; j++) {
         const x = -1.3 + (2.6 * i) / 24, y = -1.3 + (2.6 * j) / 24;
         let last = null, near = null, best = -Infinity;
@@ -51,7 +54,7 @@ test("the polygon painted last is the nearest one, at every sample", () => {
         if (!last) continue;
         checked++;
         const dl = invDepth(last, x, y);
-        assert.ok(dl >= best - 1e-6, `${mv} t=${t} camera ${JSON.stringify(camera)} at (${x.toFixed(2)}, ${y.toFixed(2)}): painted ${last.id}/${last.face} over nearer ${near.id}/${near.face}`);
+        assert.ok(dl >= best - 1e-6, `${mv} t=${t} rise=${rise} camera ${JSON.stringify(camera)} at (${x.toFixed(2)}, ${y.toFixed(2)}): painted ${last.layer}/${last.face} over nearer ${near.layer}/${near.face}`);
       }
     }
   }
@@ -71,81 +74,100 @@ test("picking finds the sticker under a point", () => {
   assert.deepEqual([...new Set(st.map((p) => p.face))].sort(), ["F", "R", "U"]);
 });
 
-test("mirror panes show the three hidden faces", () => {
-  const polys = buildScene(solved(), { mirrors: true });
-  const m = polys.filter((p) => p.kind === "mirror");
-  assert.deepEqual([...new Set(m.map((p) => p.face))].sort(), ["B", "D", "L"]);
-  assert.ok(polys.findIndex((p) => p.kind === "body") > polys.findLastIndex((p) => p.kind.startsWith("mirror")), "painted before the cube");
+test("with the hidden faces out, every place a piece can sit can be seen and pointed at", () => {
+  const view = projector(), panes = buildPanes(solved(), view);
+  assert.deepEqual([...new Set(panes.map((p) => p.face))].sort(), ["B", "D", "L"]);
+  assert.equal(panes.filter((p) => p.kind === "pane-sticker").length, 27, "every sticker the cube hides");
+  const all = [...panes, ...buildScene(solved(), { view })].filter((p) => p.cell), shown = new Map();
+  for (const p of all) {
+    const [a, b, c, d] = p.cell;
+    let free = 0;
+    for (let i = 1; i < 10; i++) for (let j = 1; j < 10; j++) {
+      const u = i / 10, v = j / 10, [x, y] = [0, 1].map((k) => (1 - u) * (1 - v) * a[k] + u * (1 - v) * b[k] + u * v * c[k] + (1 - u) * v * d[k]);
+      if (all.findLast((q) => inside(q.cell, x, y)) === p) free++;
+    }
+    shown.set(p.pos, Math.max(shown.get(p.pos) ?? 0, free / 81));
+  }
+  for (const [pos, part] of shown) if (POS[pos].filter(Boolean).length > 1) assert.ok(part >= 0.5, `${POS[pos]}: ${Math.round(part * 100)}% of its clearest square in sight`);
+  // not slid at all, they lie where the faces are
+  const sil = silhouette(view).map(([x, y]) => [x * 1.01, y * 1.01]);
+  for (const p of buildPanes(solved(), view, 0)) for (const q of p.pts) assert.ok(inside(sil, q[0], q[1]));
 });
 
 // ── turn anatomy ──
-import { turnGuides, rotateAbout, moveAngle, hull, DEFAULT_CAMERA } from "../js/lib/scene.js";
-
 const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const ARROWS = ["R", "R'", "L", "L'", "M", "M'", "U", "D'", "E", "F", "B'", "S", "S'", "x", "y'", "z", "r", "l", "R2", "M2"];
 
-test("the arrow runs the way the pieces turn, on the side of the face the move follows", () => {
-  const SIDE = { R: 1, L: -1, M: -1, U: 1, D: -1, E: -1, F: 1, B: -1, S: 1, x: 1, y: 1, z: 1, r: 1, l: -1 };
-  for (const text of ["R", "R'", "L", "L'", "M", "M'", "U", "D'", "E", "F", "B'", "S", "S'", "x", "y'", "z", "r", "l", "R2", "M2"]) {
+test("the arrow runs the way the pieces turn, beside the layer that turns", () => {
+  for (const text of ARROWS) {
     const m = parseMoves(text)[0];
     for (const camera of cameras.filter((_, i) => i % 7 === 0)) {
-      const g = turnGuides(scrambled, m, 0.3, camera);
-      const sign = Math.sign(moveAngle(m));
-      assert.equal(g.side, SIDE[m.name], `${text}: side`);
-      for (const p of g.arc3) assert.ok(Math.abs(p[m.axis] - g.side * 1.75) < 1e-9, `${text}: the arrow floats just outside the ${SIDE[m.name] > 0 ? "positive" : "negative"} face`);
-      for (let i = 0; i + 1 < g.arc3.length; i++) {
-        // a point advanced along the arc goes the way rotateAbout with the move's sign sends it
-        const a = g.arc3[i], b = g.arc3[i + 1], r = rotateAbout(a, m.axis, sign * 0.05);
+      const { pts, pts3 } = turnArrow(m, projector({ camera, unit: 80, cx: 350, cy: 300 }), [700, 600]), sign = Math.sign(moveAngle(m));
+      assert.equal(pts.length, pts3.length);
+      for (const p of pts3) assert.ok(Math.abs(p[m.axis] - (m.layers.length > 1 ? 0 : m.layers[0] * 1.12)) < 1e-9, `${text}: level with its layer`);
+      for (let i = 0; i + 1 < pts3.length; i++) {
+        // a point advanced along the arrow goes the way rotateAbout with the move's sign sends it
+        const a = pts3[i], b = pts3[i + 1], r = rotateAbout(a, m.axis, sign * 0.05);
         assert.ok(dot3(sub3(r, a), sub3(b, a)) > 0, `${text}: arrow ${i} against the turn`);
       }
-      assert.equal(g.heads.length, m.q === 2 ? 2 : 1, `${text}: arrowheads`);
-      assert.equal(g.double, m.q === 2);
     }
   }
 });
 
-test("the slab outline covers exactly the turning layers, and the axis passes through the cube", () => {
-  const g = turnGuides(solved(), parseMoves("R")[0], 0);
-  const xs = g.slab.map((p) => p[0]), full = turnGuides(solved(), parseMoves("x")[0], 0).slab.map((p) => p[0]);
-  assert.ok(Math.max(...xs) < Math.max(...full) + 1e-9 && Math.min(...xs) > Math.min(...full) - 1e-9, "R's slab lies inside the whole cube's outline");
-  assert.equal(g.slab.length, hull(g.slab).length, "a convex outline");
-  const [a, b] = g.axis, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-  const cubeW = Math.max(...full) - Math.min(...full);
-  assert.ok(len > cubeW * 0.6, "the axis is longer than the cube is wide along it");
-  // partway through, the outline has turned (it differs from the resting one)
-  const mid = turnGuides(solved(), parseMoves("U")[0], 0.5, DEFAULT_CAMERA).slab.flat().join();
-  assert.notEqual(mid, turnGuides(solved(), parseMoves("U")[0], 0, DEFAULT_CAMERA).slab.flat().join());
-});
-
-import { ghostEdges, cameraBasis, projectPoint } from "../js/lib/scene.js";
-import { posIndex } from "../js/lib/rot.js";
-
-test("a ghost is a box: 12 edges, the outer front ones visible", () => {
-  for (const p of [[1, 1, 1], [0, 1, 1], [1, 0, 1], [-1, -1, -1], [0, 0, 1]]) {
-    const edges = ghostEdges(posIndex(p), DEFAULT_CAMERA);
-    assert.equal(edges.length, 12);
-    for (const e of edges) assert.ok([...e.a, ...e.b].every(Number.isFinite));
+test("from the usual camera, the arrow is clear of the cube and on the canvas", () => {
+  for (const [w, h, unit] of [[1000, 520, 89], [390, 360, 60]]) for (const text of ARROWS) {
+    const view = projector({ unit, cx: w / 2, cy: h / 2 }), sil = silhouette(view), { pts } = turnArrow(parseMoves(text)[0], view, [w, h]);
+    const covered = pts.filter(([x, y]) => inside(sil, x, y)).length;
+    assert.ok(covered <= pts.length * 0.35, `${text} at ${w}: ${covered} of ${pts.length} points over the cube`);
+    for (const [x, y] of pts) assert.ok(x > 0 && y > 0 && x < w && y < h, `${text} at ${w}: on the canvas`);
   }
-  // the front-up-right corner shows its three outer faces: 9 edges (the three at the far corner are hidden)
-  assert.equal(ghostEdges(posIndex([1, 1, 1])).filter((e) => e.visible).length, 9);
-  // the front-up edge shows 2 faces of 4: 7 edges
-  assert.equal(ghostEdges(posIndex([0, 1, 1])).filter((e) => e.visible).length, 7);
-  // the back-down-left corner faces away from the default camera on all three outer faces
-  assert.equal(ghostEdges(posIndex([-1, -1, -1])).filter((e) => e.visible).length, 0);
 });
 
-test("ghost edges join the projected corners of the cubie's box", () => {
-  const cam = cameraBasis(DEFAULT_CAMERA), c = [1, 1, 1];
+test("the layer that turns stands off the cube, and the others stay put", () => {
+  const view = projector(), at = (turn) => new Map(buildScene(solved(), { view, turn }).filter((p) => p.kind === "sticker").map((p) => [p.id + p.face, p.pts.flat().join()]));
+  const rest = at(null), lifted = at({ move: parseMoves("U")[0], t: 0, rise: GAP });
+  assert.equal(rest.size, lifted.size);
+  for (const [k, v] of rest) assert.equal(lifted.get(k) !== v, POS[Number(k.slice(0, -1))][1] === 1, `${k}: only the top layer moves`);
+  // partway through, the layer has turned too
+  assert.notDeepEqual([...at({ move: parseMoves("U")[0], t: 0.5, rise: GAP }).values()], [...lifted.values()]);
+  // a whole-cube turn has nothing to stand off from
+  assert.deepEqual([...at({ move: parseMoves("y")[0], t: 0, rise: GAP }).values()], [...rest.values()]);
+});
+
+test("a place's outline is one loop round the squares of it that can be seen", () => {
+  const view = projector(), squares = (p) => slotCells(posIndex(p), view).length;
+  for (const [p, seen, points] of [[[1, 1, 1], 3, 6], [[0, 1, 1], 2, 6], [[1, 0, 1], 2, 6], [[0, 0, 1], 1, 4], [[-1, 1, -1], 1, 4], [[-1, -1, -1], 0, 0]]) {
+    const loop = slotOutline(posIndex(p), view);
+    assert.equal(squares(p), seen, `${p}: squares in sight`);
+    assert.equal(loop?.length ?? 0, points, `${p}: corners of the outline`);
+    for (const q of loop || []) assert.ok(q.every(Number.isFinite));
+    assert.equal(turnedAway(posIndex(p), view), seen < p.filter(Boolean).length, `${p}: does a colour face away?`);
+  }
+});
+
+test("an outline joins the projected corners of the piece's box, and moves with the camera", () => {
+  const cam = cameraBasis(DEFAULT_CAMERA), c = [1, 1, 1], same = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-9;
   const corner = (dx, dy, dz) => projectPoint(cam, [c[0] + dx * 0.5, c[1] + dy * 0.5, c[2] + dz * 0.5]).slice(0, 2);
-  const edges = ghostEdges(posIndex(c));
-  const has = (p, q) => edges.some((e) => (same(e.a, p) && same(e.b, q)) || (same(e.a, q) && same(e.b, p)));
-  const same = (u, v) => Math.hypot(u[0] - v[0], u[1] - v[1]) < 1e-9;
-  assert.ok(has(corner(1, 1, 1), corner(-1, 1, 1)));
-  assert.ok(has(corner(1, -1, 1), corner(1, 1, 1)));
-  assert.ok(has(corner(1, 1, -1), corner(1, 1, 1)));
-  // moves with the camera
-  const turned = ghostEdges(posIndex(c), { ...DEFAULT_CAMERA, yaw: DEFAULT_CAMERA.yaw + 1 });
-  assert.notDeepEqual(turned[0].a, edges[0].a);
+  const loop = slotOutline(posIndex(c), projector()), has = (p, q) => loop.some((a, i) => { const b = loop[(i + 1) % loop.length]; return (same(a, p) && same(b, q)) || (same(a, q) && same(b, p)); });
+  assert.ok(has(corner(-1, 1, 1), corner(-1, 1, -1)));
+  assert.ok(has(corner(1, -1, 1), corner(1, -1, -1)));
+  assert.ok(!loop.some((p) => same(p, corner(1, 1, 1))), "the corner the three squares share is inside");
+  assert.equal(loop.length, hull(loop).length, "three squares round a corner make a convex outline");
+  const turned = slotOutline(posIndex(c), projector({ camera: { ...DEFAULT_CAMERA, yaw: DEFAULT_CAMERA.yaw + 1 } }));
+  assert.notDeepEqual(turned[0], loop[0]);
+});
+
+test("a piece's path starts at its place, ends at the next, and stays with the layer", () => {
+  for (const text of ARROWS) {
+    const m = parseMoves(text)[0];
+    for (const p of [[1, 1, 1], [0, 1, 1], [1, 0, 1]].map(posIndex)) {
+      const path = hop(p, m), to = applyMoves(solved(), [m]).pos[p];
+      assert.ok(sub3(path[0], spine(p)).every((v) => Math.abs(v) < 1e-9));
+      assert.ok(sub3(path.at(-1), spine(to)).every((v) => Math.abs(v) < 1e-9), `${text}: lands on the piece`);
+      assert.equal(path.length > 1, m.layers.includes(POS[p][m.axis]), `${text}: no path when it isn't carried`);
+    }
+  }
 });
 
 // ── dragging a sticker turns its layer ──

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
@@ -9,149 +9,90 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-src 'none'; manifest-src 'none'">
 <meta name="referrer" content="no-referrer">
 <title>Cube Trace</title>
-<meta name="description" content="Rubik's cube algorithms turn by turn: type moves and see the cube and its net. Runs entirely in your browser.">
+<meta name="description" content="Learn to solve a Rubik's cube by following one piece through every turn: the beginner method and CFOP, or your own moves. Runs entirely in your browser.">
 <meta name="author" content="areeb">
 <link rel="canonical" href="https://areeb-ece.github.io/CubeTrace/">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<!-- Light or dark, decided before the styles are used, so the wrong one never flashes. -->
+<script src="js/scheme.js"></script>
+<link rel="preload" href="assets/fonts/zen-maru-gothic-500.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/zen-maru-gothic-700.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="css/tokens.css">
 <link rel="stylesheet" href="css/style.css">
-<!-- Shared with areeb-ece.github.io and the other tools (areeb-ece.github.io/design/): the
-     master palette, its scales and components, the settings panel and the night sky, and
-     the visitor's saved settings (one localStorage entry for every site). fonts.css is the
-     portfolio's text face, Libre Franklin; mononoki (the moves, the letters) is this site's
-     own. When /design/ doesn't load, js/theme.js links the copy in assets/design/ instead. -->
-<link rel="stylesheet" href="/design/tokens.css">
-<link rel="stylesheet" href="/design/ui.css">
-<link rel="stylesheet" href="/design/fonts.css">
-<script src="/design/theme.js"></script>
-<script src="js/theme.js"></script>
 </head>
 <body>
-<button class="skip sd-btn sd-primary" id="skip" type="button">Skip to the cube</button>
-<div class="app" id="app">
-  <header class="bar sd-bar">
-    <div class="brand">
-      <h1 class="sd-wordmark">CUBE<span>/</span>TRACE</h1>
-      <a class="by" href="https://areeb-ece.github.io/" rel="noopener noreferrer">by areeb</a>
-    </div>
-    <div class="sd-seg" id="modeSeg" role="radiogroup" aria-label="Mode">
-      <button type="button" role="radio" data-mode="learn" aria-checked="true">Learn</button>
-      <button type="button" role="radio" data-mode="explore" aria-checked="false">Explore</button>
-      <button type="button" role="radio" data-mode="predict" aria-checked="false">Predict</button>
-    </div>
-    <span class="sd-select sd-small" id="methodBox"><select id="method" aria-label="Method"></select></span>
-    <span class="sd-grow"></span>
-    <button class="sd-btn sd-small btn-menu" type="button" id="btnMenu" aria-controls="side" aria-expanded="false">Menu</button>
-    <button class="sd-btn sd-small" type="button" id="btnNotation" aria-haspopup="dialog">Notation</button>
-    <button class="sd-btn sd-small" type="button" id="btnKeys" aria-haspopup="dialog">Keys</button>
-    <button class="sd-btn sd-small" type="button" id="btnImage" title="Save the views as a picture or an animated GIF" aria-haspopup="dialog"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01"/></svg><span class="lbl">Save image</span></button>
-    <button class="sd-btn sd-small" type="button" id="btnView" popovertarget="viewPop" aria-haspopup="dialog" aria-expanded="false" aria-controls="viewPop">View</button>
-    <span class="design-slot" data-design-settings></span>
-    <button class="sd-btn sd-small theme" id="btnTheme" type="button" title="Switch between the dark and light sheet" hidden>Light</button>
+<div class="app" id="app" data-mode="learn">
+<div class="page">
+  <a class="skip" id="skip" href="#next">Skip to the moves</a>
+  <header class="top">
+    <b class="wordmark">Cube Trace</b>
+    <button class="casebtn" id="btnCase" type="button" aria-haspopup="dialog"><span class="find">Find your case</span><span class="now"><small id="caseStep"></small><strong id="caseShort"></strong></span></button>
+    <nav aria-label="Tool">
+      <button class="quiet" type="button" data-do="explore"></button>
+      <button class="quiet" type="button" data-sheet="options" aria-haspopup="dialog">Options</button>
+      <button class="quiet" type="button" data-sheet="help" aria-haspopup="dialog">Help</button>
+      <button class="quiet" type="button" data-sheet="save" aria-haspopup="dialog">Save a picture</button>
+    </nav>
+    <span class="wide-only" id="switchTop"></span>
+    <button class="icon phone-only" type="button" data-sheet="options" data-icon="sliders" aria-label="Options" aria-haspopup="dialog"></button>
+    <button class="icon phone-only" type="button" data-sheet="more" data-icon="more" aria-label="More" aria-haspopup="dialog"></button>
   </header>
 
-  <div class="work">
-    <aside class="side" id="side" aria-labelledby="movesTitle" data-mode="learn">
-      <button class="sd-x drawer-x" type="button" id="btnDrawerX" aria-label="Close the menu">×</button>
-      <div class="panel" id="explorePanel" hidden>
-        <div class="sd-callout" id="primerCallout" hidden>
-          <p>New to cube notation? Open the primer.</p>
-          <p class="sd-hint">Red and orange look alike to many people: View → Letters on stickers.</p>
-          <div class="acts">
-            <button class="sd-btn sd-small sd-primary" type="button" id="btnPrimerOpen">Open the primer</button>
-            <button class="sd-btn sd-small sd-ghost" type="button" id="btnPrimerDismiss">Dismiss</button>
-          </div>
-        </div>
-        <h2 id="movesTitle">Moves</h2>
-        <div class="sd-field">
-          <textarea class="sd-textarea sd-mono" id="moves" rows="6" aria-labelledby="movesTitle" aria-describedby="movesHint movesError" placeholder="R U R' U'" spellcheck="false" autocomplete="off" autocapitalize="off" autocorrect="off"></textarea>
-          <p class="sd-hint" id="movesHint">Faces U D L R F B. ' turns back, 2 turns twice, (…)3 repeats. Drag across the cube to turn a layer.</p>
-        </div>
-        <div class="acts" id="exploreActs">
-          <button class="sd-btn sd-small" type="button" id="btnScramble">Scramble</button>
-          <button class="sd-btn sd-small" type="button" id="btnClearMoves">Reset</button>
-          <button class="sd-btn sd-small" type="button" id="btnPutBack" hidden>Put my moves back</button>
-          <button class="sd-btn sd-small" type="button" id="btnLedger" aria-pressed="false" aria-controls="ledger">Twist ledger</button>
-        </div>
-        <div id="tlExplore"><section class="tl" id="timeline" aria-label="Structure of the moves" hidden></section></div>
-        <div class="sd-callout sd-danger" id="movesError" role="alert" hidden>
-          <p id="errorText"></p>
-          <pre class="where" id="errorWhere" aria-hidden="true"></pre>
-        </div>
-        <div class="sd-field">
-          <label class="sd-label" for="roleSet">Show</label>
-          <span class="sd-select"><select id="roleSet" aria-describedby="roleHint"></select></span>
-          <p class="sd-hint" id="roleHint">Greyed pieces don't matter for this step. Where the step calls for it, the moves start with yellow up and green in front.</p>
-        </div>
+  <main class="mid">
+    <section class="info">
+      <p class="stepname" id="stepName"></p>
+      <h1 id="caseName"></h1>
+    </section>
+    <nav class="road" id="road" aria-label="Ways through this case"></nav>
+    <section class="entry" aria-label="Your own moves">
+      <label for="moves">Your own moves</label>
+      <div class="field">
+        <div class="under" id="under" aria-hidden="true"></div>
+        <textarea id="moves" rows="2" placeholder="e.g. R U R' U'" spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" aria-describedby="movesError"></textarea>
       </div>
-      <div class="panel learn" id="learnPanel"></div>
-    </aside>
-
-    <main class="stage" id="stage" data-sky>
-      <div class="dock" id="dock" tabindex="-1"></div>
-    </main>
-    <div class="tl-dock" id="tlDock"></div>
-  </div>
-
-  <div class="strip" id="strip" role="group" aria-label="Playback">
-    <div class="pbar" id="pbar" hidden>
-      <p class="pq" id="pQuestion"></p>
-      <div class="pby"><span class="sd-label" id="pByLabel">Predict each</span>
-        <div class="sd-seg" id="pBy" role="radiogroup" aria-labelledby="pByLabel">
-          <button type="button" role="radio" data-by="move" aria-checked="true">Move</button>
-          <button type="button" role="radio" data-by="chunk" aria-checked="false">Chunk</button>
-        </div>
+      <p class="err" id="movesError" role="alert"></p>
+      <div class="row">
+        <button type="button" id="btnScramble">Scramble</button>
+        <button type="button" id="btnReset">Reset</button>
+        <button type="button" id="btnPutBack" hidden>Put my moves back</button>
       </div>
-      <span class="pstreak" id="pStreak">Streak: 0</span>
-      <button class="sd-btn sd-small sd-primary" type="button" id="pNext" aria-disabled="true" title="Answer the question first">Next</button>
+      <label class="show">Show <select id="roleSet"></select></label>
+    </section>
+    <section class="stage" id="stage" aria-label="Cube">
+      <canvas id="stageCanvas" tabindex="0" role="application"></canvas>
+      <span class="sr" id="aim" aria-live="assertive"></span>
+      <button class="flip" id="btnOver" type="button" hidden>Turn the cube over again</button>
+      <button class="change on-stage" type="button" data-do="change" hidden>Whole change</button>
+      <p class="stale">These are the last moves that could be read.</p>
+    </section>
+    <section class="cap" id="cap" aria-live="polite">
+      <span class="big" id="big" aria-hidden="true"></span>
+      <div class="say"><div class="what" id="what"></div><p class="why" id="why"></p></div>
+    </section>
+  </main>
+
+  <section class="strip" id="strip" aria-label="The moves, one frame each">
+    <div class="film" id="film">
+      <div class="opens" id="opens"></div>
+      <canvas id="stripCanvas" aria-hidden="true"></canvas>
+      <div class="chunks" id="chunks"></div>
+      <div class="frames" id="frames" role="group" aria-label="Moves"></div>
     </div>
-    <div class="grp">
-      <button class="sd-btn sd-small sd-icon" type="button" id="btnBack" aria-label="Step back" title="Step back [←]"></button>
-      <button class="sd-btn sd-small sd-icon sd-primary" type="button" id="btnPlay" aria-label="Play" title="Play [Space]"></button>
-      <button class="sd-btn sd-small sd-icon" type="button" id="btnFwd" aria-label="Step forward" title="Step forward [→]"></button>
-    </div>
-    <input class="sd-range" id="timeRange" type="range" min="0" max="0" step="any" value="0" aria-label="Position in the moves">
-    <div class="sd-seg" id="speedSeg" role="radiogroup" aria-label="Playback speed">
-      <button type="button" role="radio" data-speed="0.25" aria-checked="false">¼×</button>
-      <button type="button" role="radio" data-speed="0.5" aria-checked="false">½×</button>
-      <button type="button" role="radio" data-speed="1" aria-checked="true">1×</button>
-      <button type="button" role="radio" data-speed="2" aria-checked="false">2×</button>
-    </div>
-    <div class="sd-seg" id="mirrorSeg" hidden><button type="button" id="btnMirror" aria-pressed="false" aria-disabled="true" title="This case has no left or right partner">Mirror</button></div>
-    <div class="sd-seg" id="fullSeg"><button type="button" id="btnFull" aria-pressed="false" title="Show every sticker in full colour; outlines stay">Full colour</button></div>
-    <button class="sd-btn sd-small" type="button" id="btnChunk" title="Play to the end of this chunk">Play chunk</button>
-  </div>
-  <div class="scrim" id="scrim" hidden></div>
+  </section>
+
+  <footer class="bar"><div class="go" id="go"></div></footer>
+
+  <aside class="side" id="side" aria-label="Beside the cube">
+    <canvas id="sideCanvas" role="img"></canvas>
+    <button class="swap" id="btnSwap" type="button"></button>
+    <button class="change" type="button" data-do="change" hidden>Whole change</button>
+  </aside>
 </div>
 
-<dialog class="sd-dialog primer" id="primer" aria-labelledby="primerTitle">
-  <header><h2 id="primerTitle">Notation</h2><button class="sd-x" type="button" aria-label="Close">×</button></header>
-  <div class="sd-body"></div>
-</dialog>
-
-<dialog class="sd-dialog" id="keysDialog" aria-labelledby="keysTitle">
-  <header><h2 id="keysTitle">Keys</h2><button class="sd-x" type="button" aria-label="Close">×</button></header>
-  <div class="sd-body">
-    <p class="sd-hint">These work while the cube panel has focus, so typing in the moves box never turns the cube.</p>
-    <dl class="keys">
-      <dt><kbd class="sd-kbd">U</kbd> <kbd class="sd-kbd">D</kbd> <kbd class="sd-kbd">L</kbd> <kbd class="sd-kbd">R</kbd> <kbd class="sd-kbd">F</kbd> <kbd class="sd-kbd">B</kbd></dt><dd>Turn that face. Add <kbd class="sd-kbd">Shift</kbd> to turn it back.</dd>
-      <dt><kbd class="sd-kbd">M</kbd> <kbd class="sd-kbd">E</kbd> <kbd class="sd-kbd">S</kbd> <kbd class="sd-kbd">x</kbd> <kbd class="sd-kbd">y</kbd> <kbd class="sd-kbd">z</kbd></dt><dd>Slices and whole-cube rotations, the same way.</dd>
-      <dt>Drag a sticker</dt><dd>In Explore, drag across the cube to turn the layer the drag points along. Drag off the cube to turn the view.</dd>
-      <dt><kbd class="sd-kbd">Space</kbd></dt><dd>Play or pause.</dd>
-      <dt><kbd class="sd-kbd">←</kbd> <kbd class="sd-kbd">→</kbd></dt><dd>Step back or forward.</dd>
-      <dt><kbd class="sd-kbd">[</kbd> <kbd class="sd-kbd">]</kbd></dt><dd>Previous or next chunk boundary.</dd>
-    </dl>
-  </div>
-</dialog>
-
-<!-- The tool's own options (PLAN.md D8). A popover, so Escape and a click elsewhere close it. -->
-<div class="pop" id="viewPop" popover="auto" role="dialog" aria-label="View">
-  <label class="sd-check"><input type="checkbox" id="optLetters"> Letters on stickers</label>
-  <label class="sd-check"><input type="checkbox" id="optMirrors"> Mirror panes</label>
-  <label class="sd-check"><input type="checkbox" id="optSpring"> Spring back after turning the cube</label>
-  <button class="sd-btn sd-small" type="button" id="btnReset">Reset layout</button>
+<dialog class="picker" id="picker" aria-labelledby="pickerTitle"></dialog>
+<dialog class="sheet" id="sheet" aria-labelledby="sheetTitle"></dialog>
 </div>
-<noscript><p class="sd-callout sd-warn noscript">This is an interactive tool that runs in your browser, so it needs JavaScript.</p></noscript>
-<script src="/design/ui.js"></script>
+<noscript><p class="noscript">This is an interactive tool that runs in your browser, so it needs JavaScript.</p></noscript>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
