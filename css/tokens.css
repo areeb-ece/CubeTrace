@@ -1,0 +1,72 @@
+/* Cube Trace's own tokens: every colour, size step and duration the page and the
+   drawings use. js/palette.js reads the canvas colours from here, so a colour is written
+   once. The scheme is data-theme on <html>, set by js/scheme.js before the first paint.
+   tests/themes.test.js checks every pair below against the contrast it needs. */
+
+/* Zen Maru Gothic, Latin, 500 and 700. SIL Open Font License 1.1: assets/fonts/OFL-zen-maru-gothic.txt */
+@font-face { font-family: "Zen Maru Gothic"; font-weight: 500; font-display: swap; src: url("../assets/fonts/zen-maru-gothic-500.woff2") format("woff2"); }
+@font-face { font-family: "Zen Maru Gothic"; font-weight: 700; font-display: swap; src: url("../assets/fonts/zen-maru-gothic-700.woff2") format("woff2"); }
+
+:root {
+  --f: "Zen Maru Gothic", "Hiragino Maru Gothic ProN", "Arial Rounded MT Bold", ui-rounded, system-ui, sans-serif;
+
+  --t1: 14px; /* notes, chunk names, phone tabs */
+  --t2: 16px; /* body, sentences, buttons */
+  --t3: 18px; /* phone case name, wordmark */
+  --t4: 24px; /* questions, sheet titles, typed moves */
+  --t5: 36px; /* the case's name, desktop */
+  --t6: 48px; /* saved pictures */
+  --t7: 72px; /* the move, beside the sentence */
+
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 24px; --s6: 32px; --s7: 48px;
+
+  --r1: 6px;  /* small things */
+  --r2: 12px; /* buttons, fields, the open frame */
+  --r3: 22px; /* sheets */
+
+  /* one turn: lift, turn, drop, then a gap while it plays by itself (js/timing.js) */
+  --lift: 160ms; --turn: 460ms; --turn-half: 640ms; --drop: 160ms; --gap: 620ms;
+  --spring: 380ms; --switch: 200ms; --over: 1100ms;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --stage: #DADAD6; /* plaster: behind the cube */
+  --band: #F3F3F0;  /* paper: the strip and the bar */
+  --sheet: #FBFBF9;
+  --ink: #1B1B1E;   /* text, primary buttons, the open frame */
+  --ink2: #4A4A4E;  /* quieter text */
+  --line: #737376;  /* control edges, brackets */
+  --hair: #B9B9B5;  /* decoration only */
+  --press: #C6C6C1; /* hover */
+  --on: #FBFBF9;    /* text on ink */
+  --scrim: rgb(27 27 30 / .42);
+  /* canvas */
+  --blank: #A3A3A1; /* stickers that don't matter */
+  --mute: #CFCFCB;  /* what a solved piece's sticker is mixed 56% towards */
+  --tint: #C9C9C5;  /* the turning layer in a frame */
+  --paper: #FBFBF9; /* the line-drawn cube */
+  --rim: none;
+}
+
+/* Dark isn't light inverted: the stage is the lighter area and the strip recedes, because
+   the cube's black body needs something to stand against. */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --stage: #434347; /* charcoal */
+  --band: #2A2A2D;
+  --sheet: #333336;
+  --ink: #F4F3EF;
+  --ink2: #CDCDCE;
+  --line: #9C9CA0;
+  --hair: #5F5F64;
+  --press: #55555A;
+  --on: #232326;
+  --scrim: rgb(16 17 20 / .62);
+  /* canvas */
+  --blank: #6F6F73;
+  --mute: #7E7E84;
+  --tint: #5C5C61;
+  --paper: #38383B;
+  --rim: #A2A2A6;   /* the line round the cube's silhouette */
+}
