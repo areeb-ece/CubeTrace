@@ -1,6 +1,6 @@
 # Cube Trace
 
-Rubik's cube algorithms, turn by turn: which pieces each move carries and where they go.
+Rubik's cube algorithms, one piece at a time: watch where it goes, say where it will go, then do it on your own cube.
 
 ## Table of Contents
 
@@ -18,33 +18,31 @@ Rubik's cube algorithms, turn by turn: which pieces each move carries and where 
 
 ## About
 
-Cube Trace teaches the beginner method and CFOP by tracking pieces, not stickers, through every turn of an algorithm. You see how an algorithm takes the solved part of the cube apart and puts it back, on a 3D cube, on a flat net and on a last-layer diagram, all drawn from one shared state. It runs entirely in the browser: nothing is sent anywhere.
+Cube Trace teaches the beginner method and CFOP by tracking pieces, not stickers. Each case follows one piece through its algorithm: a line shows where the piece has been, one picture for every move shows the whole journey, and a sentence says what each move did. Then the cube asks you where the piece will go. It runs entirely in the browser: nothing is sent anywhere.
 
 Live at <https://areeb-ece.github.io/CubeTrace/>.
 
 ## Screenshots
 
-![Cube Trace in Learn mode: a CFOP F2L case partway through its algorithm, shown on the cube, the net and the last-layer diagram](./docs/images/screenshot.webp)
+![A case called Edge goes right, three moves in. The cube outlines the green-orange edge and draws the path of its last move, the flat net is beside it, and a strip below has one small cube for every move, joined by the edge's path](./docs/images/screenshot.webp)
 
 ## Features
 
-- **Learn:** the beginner method (7 steps) and CFOP (cross, F2L, OLL, PLL), each step's cases as small pictures that load into the player.
-- **Explore:** type any moves and watch them; drag across the cube to turn a layer; scramble and reset; a twist ledger for corner orientation.
-- **Predict:** before each move (or chunk) one piece is marked and you click the slot it will end up in.
-- **Three views** of the same state: the cube in 3D, the unfolded net and the last layer from above, in a docking workspace you can rearrange.
-- **Roles, ghosts and hatching:** pieces that matter are in colour, the rest are quiet grey; a displaced piece is hatched and the box it left is drawn as a dashed ghost.
-- **Timeline:** the moves as chips with brackets over moves that undo each other, chunks (triggers, inserts, commutators and conjugates) and a "where X and Y meet" view.
-- **Notation primer** and a Keys dialog; letters on stickers for colour-blind use; mirror panes.
-- **Save image:** a PNG of the current position or a GIF of the whole algorithm, in any of the views side by side, in this theme, Night or Paper, with an optional title block and see-through background.
-- Keyboard operable, with named canvases and visible focus; reduced motion keeps the arrows and outlines and only drops the movement.
+- **Every case is a road of four:** Watch it, answer With a hint, answer From memory, then do it On your cube. Any of them can be opened at any time.
+- **Questions that explain themselves:** you point at the place a piece will go to. A wrong answer says which move would have taken it there, and can be tried again.
+- **Find your case** by step, or by what you see on your own cube for F2L, OLL and PLL. All 41 F2L, 57 OLL and 21 PLL cases are there, with the whole beginner method.
+- **Your own moves:** type any moves, drag the cube's layers, scramble, and choose which pieces are shown in colour.
+- **The cube with its flat net or the last layer from above**, and the two can be swapped. "Whole change" draws everything an algorithm does to the last layer as arrows.
+- **Save a picture:** the whole case with a small cube for every move, one position, or a GIF, in light, dark or with a see-through background.
+- **A cut mark on every sticker**, so colour is never the only cue, or letters in their place.
+- Works with the keyboard alone, on a phone, in light and dark, and with reduced motion.
 
 ## Technologies
 
 - Vanilla ES modules, HTML and CSS: no build step, no framework, no runtime dependencies (`package.json` lists none).
-- Canvas 2D for every drawing, including the 3D cube (painted from projected polygons in painter's order).
+- Canvas 2D for every drawing, including the 3D cube (projected polygons, painted back to front).
 - A hand-written GIF writer in `js/lib/gif.js`.
-- The shared design files from [areeb-ece.github.io](https://areeb-ece.github.io/) (`/design/`: themes, tokens, components, settings panel), with an offline copy in `assets/design/`.
-- Fonts: mononoki (moves, letters; with its OFL text in `assets/fonts/`) and Libre Franklin (text, through the portfolio's `/design/fonts.css`).
+- Font: Zen Maru Gothic (500 and 700, Latin), served from `assets/fonts/`.
 - Tests: Node's built-in test runner, Node 22 in CI. The browser check uses Playwright 1.56.1 with Chromium, installed with `--no-save` so it never enters `package.json`.
 
 ## Setup
@@ -64,36 +62,41 @@ npx playwright install chromium
 npm run test:browser
 ```
 
-To check against the real shared design files from a checkout of the portfolio next to this repository:
-
-```bash
-DESIGN_DIR=../areeb-ece.github.io/public/design npm run test:browser
-```
+One part of it can be run by name, for example `npm run test:browser -- questions`.
 
 <!-- TODO: say which Node version is the minimum; only CI's 22 is pinned. -->
 
 ## Usage
 
-1. Pick **Learn**, choose a method and a step, then a case. Press play (or Space), step with the arrow keys, or drag the position slider.
-2. In **Explore**, type moves such as `R U R' U'` in the moves box. Faces are `U D L R F B`, `'` turns back, `2` turns twice, `(…)3` repeats.
-3. Use **Save image** in the header to save a PNG or GIF.
+1. Press **Find your case**, choose a step, and press the picture that matches your cube.
+2. Press **Next** for each move (or the right arrow key), or play a whole chunk with Space. Any small cube in the strip takes you to that move.
+3. Go on to **With a hint**, **From memory** and **On your cube**.
+4. In **Your own moves**, type moves such as `R U R' U'`. Faces are `U D L R F B`, `'` turns back, `2` turns twice, and `(R U R' U')3` repeats.
+
+Help, in the header, explains every mark, the notation and the keys.
 
 ## Architecture
 
 ```
-index.html             the shell and its strict Content Security Policy
-css/style.css          local styles, written with the shared design tokens only
+index.html             the page and its strict Content Security Policy
+css/tokens.css         every colour, size and duration, each written once, for light and dark
+css/style.css          the styles, written with those tokens only
 js/lib/                THE ENGINE: pure (no DOM), runs in Node, imports only from js/lib/
-  cube.js, moves.js, notation.js, trace.js, algebra.js, structure.js, roles.js, scene.js, picture.js, gif.js ...
-  content/             the lessons: beginner, CFOP concepts and the F2L, OLL and PLL case sets
-js/views/              cube.js, net.js, ll.js, timeline.js: each draws through one pure paint function
-js/export/             the Save image dialog and the picture renderer
-js/*.js                shell: store, player, docking, Learn, Predict, transport
-assets/                icon, fonts, offline copy of the shared design
+  cube.js, moves.js, notation.js, trace.js, algebra.js, structure.js, scene.js, gif.js ...
+  run.js               one algorithm ready to show: every position, each piece's home, its chunks
+  say.js, look.js      the sentences; which cases fit what you see
+  content/             the lessons: the beginner method, F2L, OLL and PLL
+js/app.js              the page's one state, what can be done to it, and render()
+js/moment.js           which marks this moment calls for
+js/caption.js          which sentence it calls for
+js/views/              cube.js, net.js, top.js, strip.js, twists.js: paint functions that only draw
+js/stage.js ...        the parts of the page: stage, strip, moves box, Find your case, sheets, Help
+js/export/             Save a picture: the sheet and the renderer
+assets/                icon and fonts
 tests/                 *.test.js (node --test), serve.js, browser-check.js
 ```
 
-Every highlight, label and trail belongs to a piece (a cubie id) and moves with it. The same paint functions draw the page, the thumbnails and every saved picture.
+Every outline, line and name belongs to a piece and moves with it. What is drawn follows from the state alone, and the same paint functions draw the page, the small pictures and every saved file, so they can't disagree. `PRODUCT.md` has the design rules.
 
 ### How the content is verified
 
@@ -105,12 +108,11 @@ Content is data and is tested: an algorithm that fails its checks does not ship.
 
 ## Project Status
 
-Complete as planned (milestones 1 to 10).
+Complete.
 
 ## Credits
 
-- mononoki, by Matthias Tellen, under the SIL Open Font License (`assets/fonts/OFL-mononoki.txt`).
-- Libre Franklin, served through the shared design files of the portfolio.
+- Zen Maru Gothic, by the Zen Maru Gothic Project Authors, under the SIL Open Font License (`assets/fonts/OFL-zen-maru-gothic.txt`).
 - `js/lib/gif.js` is copied from [areeb-ece/LaplaceAnalyser](https://github.com/areeb-ece/LaplaceAnalyser) and kept in step with it.
 
 ## Author

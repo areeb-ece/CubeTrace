@@ -87,7 +87,7 @@ function render() {
   fill($("what"), JSON.stringify({ ...c, why: 0 }), () => captionNodes(c, () => sheets.open("follow")));
   $("why").textContent = c.why || "";
   const list = bar();
-  fill($("go"), list.map((b) => [b.k, b.text, b.off]).join("|"), () => list.map(barButton));
+  fill($("go"), list.map((b) => [b.k, b.text, b.letter, b.off]).join("|"), () => list.map(barButton));
 
   $("btnOver").hidden = explore || !s.lesson.step.turnOver || s.rung !== 0 || s.view !== "cube" || !!s.pos || !!s.anim;
   for (const b of document.querySelectorAll('[data-do="change"]')) {

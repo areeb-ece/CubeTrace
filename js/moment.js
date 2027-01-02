@@ -4,7 +4,6 @@
 //
 // At most four kinds of mark show at once (PRODUCT.md): "now" and "next" never together,
 // "home" never with the corners of a question.
-import { HOLDINGS } from "./lib/roles.js";
 import { topLayerChange } from "./lib/trace.js";
 import { stageView, standOff } from "./views/cube.js";
 
@@ -92,4 +91,3 @@ export const VIEW_FOR = {
   "yellow-cross": "top", "yellow-edges": "top", "yellow-corners": "top", "yellow-twist": "twists",
   oll2: "top", pll2: "top", oll: "top", pll: "top",
 };
-export const holdingOf = (s) => HOLDINGS[s.run.holding];
