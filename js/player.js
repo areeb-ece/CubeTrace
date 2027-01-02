@@ -1,169 +1,65 @@
-// Playback over the moves in the moves box. The one place that knows where the cube is
-// in time: pos = index + t, with index moves done and t how far through moves[index].
-//
-// Published to the store:
-//   play   { index, t, playing, speed }
-//   seq    { n, chunks, moves }               (the moves, their length and their chunks)
-//   start  the cube the moves are played from (the role set's holding); trace its states
-//   state  the cube the net shows: the state at the start of the move being turned
-//   shown  { state, turn }                    what the 3D cube draws (turn: { move, t } or null)
-//   guide  { move, t, faint } or null         the turn anatomy to draw (faint: the next move, paused)
-// Typing sets the moves and shows the end state, paused. Stepping back animates the
-// inverse of the move before. With motion off (--dur-3 is 0) turns jump, and the guides
-// of the move just made stay up for a dwell instead.
-import { trace } from "./lib/trace.js";
-import { inverseMove } from "./lib/moves.js";
-import { chunksFor } from "./lib/chunks.js";
-import { turnMs, dwellMs, tween, boundaries, nextStop, prevStop } from "./timing.js";
-import { roles } from "./lib/roles.js";
-import { announce, describeMove, describeMoved } from "./announce.js";
+// Where the cube is in its moves, and getting it from one place to another. It changes
+// three fields of the page's state and nothing else:
+//   pos      moves made
+//   anim     the turn in flight, { i (which move), dir (1 or -1), t, rise }, or null
+//   playing  is it playing by itself?
+// changed() is called when the page must be rendered again, draw() for a frame of a turn.
+import { turnTimes, turnAt, still, dwellMs } from "./timing.js";
 
-const EPS = 1e-9;
+export function createPlayer(s, { changed, draw }) {
+  let raf = 0, timer = 0;
+  const halt = () => { cancelAnimationFrame(raf); clearTimeout(timer); };
 
-export function createPlayer(store) {
-  let moves = [], tr = store.state.trace, chunks = [], stops = [0];
-  let cancel = null, aim = 0, holdTimer = 0, hold = null, dir = 1;
-  const play = () => store.state.play;
-  const n = () => moves.length;
-  const pos = () => play().index + play().t;
-
-  function publish() {
-    const { index, t, playing } = play();
-    let guide = null, net = tr.states[index];
-    if (t > 0) {
-      if (dir < 0) { net = tr.states[index + 1]; guide = { move: inverseMove(moves[index]), t: 1 - t, faint: false }; }
-      else guide = { move: moves[index], t, faint: false };
-    } else if (hold) guide = { move: hold, t: 0, faint: false };
-    else if (index < n()) guide = { move: moves[index], t: 0, faint: !playing && !cancel };
-    if (store.state.state !== net) store.set("state", net);
-    store.set("shown", { state: tr.states[index], turn: t > 0 ? { move: moves[index], t } : null });
-    store.set("guide", guide);
-    store.set("busy", !!(cancel || playing || holdTimer));
-  }
-  function setPos(p) {
-    p = Math.min(n(), Math.max(0, p));
-    let index = Math.min(n(), Math.floor(p + EPS));
-    const t = index >= n() ? 0 : Math.max(0, p - index);
-    store.patch("play", { index, t: t < EPS ? 0 : t });
-    publish();
-  }
-  function clearHold() { clearTimeout(holdTimer); holdTimer = 0; hold = null; }
-  // stops any turn in flight; snap: finish it at once instead of leaving it partway
-  function halt(snap) {
-    if (cancel) { cancel(); cancel = null; if (snap) setPos(aim); }
-    clearHold();
-  }
-  // The move, then what it did to the pieces that matter (index i of the trace's steps; back: undone)
-  const say = (m, i, back) => {
-    if (store.state.mode === "predict") return; // the answer's sentence is the one to hear
-    const changes = (tr.steps[i] || []).map((c) => (back ? { ...c, from: c.to, to: c.from } : c));
-    announce(describeMove(m) + describeMoved(changes, roles(store.state.opts.roleSet)));
-  };
-
-  // Move to integer index `target` (one move away): animated, or a jump that holds the guides.
-  function glide(target, done) {
-    halt(true);
-    const from = pos(), d = target - from, ms = turnMs(play().speed) * Math.abs(d);
-    if (Math.abs(d) < EPS) { done?.(); return; }
-    dir = d < 0 ? -1 : 1;
-    const back = dir < 0, made = back ? inverseMove(moves[target]) : moves[target - 1];
-    if (!ms) {
-      setPos(target);
-      hold = made;
-      say(made, back ? target : target - 1, back);
-      holdTimer = setTimeout(() => { holdTimer = 0; hold = null; publish(); done?.(); }, dwellMs(play().speed));
-      publish();
-      return;
-    }
-    aim = target;
-    cancel = tween(ms, (e) => setPos(from + d * e), () => {
-      cancel = null;
-      setPos(target);
-      say(made, back ? target : target - 1, back);
-      done?.();
-    });
-    publish();
-  }
-
-  function runTo(stop) {
-    const next = () => {
-      if (!play().playing) return;
-      if (play().index >= stop) { pause(); return; }
-      glide(play().index + 1, next);
+  /** Turn one move, forwards or back, then done(). */
+  function turn(dir, done) {
+    const i = dir > 0 ? s.pos : s.pos - 1, times = turnTimes(s.run.moves[i].q === 2);
+    if (still()) { s.pos += dir; s.anim = null; changed(); done?.(); return; }
+    s.anim = { i, dir, t: dir > 0 ? 0 : 1, rise: 0 };
+    changed();
+    const t0 = performance.now(), frame = (now) => {
+      const at = turnAt(Math.max(0, now - t0) * s.opts.speed, times);
+      if (at.done) { s.anim = null; s.pos += dir; changed(); done?.(); return; }
+      Object.assign(s.anim, { rise: at.rise, t: dir > 0 ? at.t : 1 - at.t });
+      draw();
+      raf = requestAnimationFrame(frame);
     };
-    next();
-  }
-  function pause() {
-    if (play().playing) store.patch("play", { playing: false });
-    publish();
+    raf = requestAnimationFrame(frame);
   }
 
   const api = {
-    /** New moves from the moves box: show the end state, paused. parts: hand-written chunks, if any. */
-    setMoves(list, parts) {
-      halt(false);
-      moves = list;
-      tr = trace(store.state.start, moves);
-      store.set("trace", tr);
-      chunks = chunksFor(moves, parts);
-      stops = boundaries(chunks, n());
-      store.set("seq", { n: n(), chunks, moves });
-      store.patch("play", { index: n(), t: 0, playing: false });
-      publish();
+    /** Stop everything. A turn in flight is landed at once. */
+    land() {
+      halt();
+      if (s.anim) s.pos = s.anim.i + (s.anim.dir > 0 ? 1 : 0);
+      s.anim = null;
+      s.playing = false;
     },
-    /** Play the same moves from another cube (a different holding), staying where we are in them. */
-    setStart(start) {
-      halt(true);
-      store.set("start", start);
-      tr = trace(start, moves);
-      store.set("trace", tr);
-      store.set("state", tr.states[play().index]);
-      publish();
+    /** Be at position i, without turning anything. */
+    jump(i) { api.land(); s.pos = i; changed(); },
+    /** One move on or back. A press during a turn lands it and starts the next. */
+    step(dir) {
+      api.land();
+      if (s.pos + dir < 0 || s.pos + dir > s.run.n) changed(); else turn(dir);
     },
-    /** Moves with one more on the end: stay at the old end, then turn the new move. */
-    append(list) {
-      const was = n();
-      api.setMoves(list);
-      setPos(was);
-      glide(was + 1);
+    /** Turn to position `to` one move after another, then done(). */
+    run(to, done) {
+      api.land();
+      const next = () => { if (s.pos >= to) done?.(); else turn(1, next); };
+      next();
     },
-    play() {
-      if (!n()) return;
-      halt(true);
-      if (play().index >= n()) setPos(0);
-      store.patch("play", { playing: true });
-      runTo(nextStop(stops, play().index));
+    /** Play by itself to position `to`, with time between turns to read the sentence. */
+    play(to) {
+      api.land();
+      s.playing = true;
+      const next = () => turn(1, () => {
+        if (!s.playing) return;
+        if (s.pos >= to) { s.playing = false; changed(); return; }
+        timer = setTimeout(next, still() ? dwellMs(s.opts.speed) : turnTimes(false).gap / s.opts.speed);
+      });
+      next();
     },
-    pause,
-    toggle() { play().playing ? pause() : api.play(); },
-    /** Play on to the end of the chunk holding the current move (the last chunk again at the end). */
-    playChunk() {
-      if (!n()) return;
-      halt(true);
-      if (play().index >= n()) setPos(chunks.length ? chunks.at(-1).start : 0);
-      const i = play().index, c = chunks.find((c) => c.start <= i && i < c.end);
-      store.patch("play", { playing: true });
-      runTo(c ? c.end : nextStop(stops, i));
-    },
-    step(d) {
-      halt(true);
-      pause();
-      const p = pos();
-      const target = d > 0 ? Math.floor(p + EPS) + 1 : Math.ceil(p - EPS) - 1;
-      if (target < 0 || target > n()) return;
-      glide(target);
-    },
-    /** Jump to index i (or a fractional position: a turn partway). */
-    seek(p) {
-      halt(false);
-      dir = p >= pos() ? 1 : -1;
-      store.patch("play", { playing: false });
-      setPos(p);
-    },
-    prevStop() { api.seek(prevStop(stops, Math.ceil(pos() - EPS))); },
-    nextStop() { api.seek(nextStop(stops, Math.floor(pos() + EPS))); },
-    setSpeed(v) { store.patch("play", { speed: v }); },
-    get length() { return n(); },
+    /** Stop playing. A turn in flight finishes. */
+    pause() { clearTimeout(timer); s.playing = false; changed(); },
   };
   return api;
 }

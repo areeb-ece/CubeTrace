@@ -1,7 +1,7 @@
 // What the lessons need that isn't drawing: which selection is valid, what a case plays
 // (its mirror, its roles, its goal), where "also used in" points and when the cube turns
 // over. Pure, so tests/lesson.test.js can run all of it in Node.
-import { METHODS, CASES } from "./content/index.js";
+import { METHODS, CASES, f2lWords } from "./content/index.js";
 import { parse, format } from "./notation.js";
 import { caseOf } from "./algebra.js";
 import { HOLDINGS } from "./roles.js";
@@ -28,15 +28,22 @@ export function validSel(raw) {
 export const stepOf = (sel) => method(sel.method).steps.find((s) => s.id === sel.step);
 export const caseIn = (sel) => stepOf(sel).cases.find((c) => c.id === sel.case);
 
+/** The first sentences of a step's text, as many as can be read at a glance. */
+function opening(text = "") {
+  let out = "";
+  for (const s of text.match(/[^.!?]+[.!?]+\s*/g) || []) { if (out && (out + s).length > 176) break; out += s; }
+  return out.trim();
+}
+
 /**
- * What to play for a selection. mirrored: the F2L case's left-slot version.
+ * What to play for a selection, and its name and how to recognise it. mirrored: the F2L case's left-slot version.
  * mirror: null (no partner), { kind: "moves" } (F2L: the same case in the other slot) or
  * { kind: "case", to } (a beginner case with its own partner case); pressed says which
  * side of the pair is showing.
  */
 export function resolve(sel, mirrored = false) {
   const m = method(sel.method), step = stepOf(sel), c = caseIn(sel);
-  let { moves, parts, start } = c, roles = step.roles, mirror = null;
+  let { moves, parts, start } = c, roles = step.roles, mirror = null, { name, recognition = opening(step.intro) } = c;
   if (step.id === "f2l" && c.mirrorAlg) {
     mirror = { kind: "moves", pressed: mirrored };
     if (mirrored) {
@@ -44,11 +51,19 @@ export function resolve(sel, mirrored = false) {
       parts = null;
       start = caseOf(moves, HOLDINGS.yellowUp);
       roles = "f2l-left";
+      name = f2lWords(start, true).name;
     }
   } else if (c.mirror && step.cases.some((x) => x.id === c.mirror)) {
     mirror = { kind: "case", to: c.mirror, pressed: step.cases.findIndex((x) => x.id === c.id) > step.cases.findIndex((x) => x.id === c.mirror) };
   }
-  return { method: m, step, case: c, moves, parts, start, roles, goal: c.goal || step.goal, mirror };
+  return { method: m, step, case: c, name, recognition, moves, parts, start, roles, goal: c.goal || step.goal, mirror };
+}
+
+/** The case after this one: the step's next, then the next step's first. Null at the end of the method. */
+export function nextCase(sel) {
+  const { steps } = method(sel.method), i = steps.findIndex((x) => x.id === sel.step), k = steps[i].cases.findIndex((x) => x.id === sel.case);
+  const step = steps[i].cases[k + 1] ? steps[i] : steps[i + 1];
+  return step ? { method: sel.method, step: step.id, case: (steps[i].cases[k + 1] ?? step.cases[0]).id } : null;
 }
 
 /** Has the cube reached the case's goal? */

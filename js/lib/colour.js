@@ -23,6 +23,12 @@ export function mix(a, b, t) {
   return toHex(x.map((v, i) => toSrgb(v + (y[i] - v) * t)));
 }
 
+/** a mixed with b on the plain "#rrggbb" numbers, as CSS's srgb mixing does. */
+export function blend(a, b, t) {
+  const y = parseHex(b);
+  return toHex(parseHex(a).map((v, i) => v + (y[i] - v) * t));
+}
+
 /** Toward the grey of the same luminance: t = 0 unchanged, t = 1 colourless. Keeps contrast with the ground. */
 export function desaturate(hex, t) {
   const y = luminance(hex);

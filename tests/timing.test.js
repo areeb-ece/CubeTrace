@@ -1,13 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { turnMsFor, dwellMs, boundaries, boundariesOf, nextStop, prevStop, DWELL } from "../js/timing.js";
+import fs from "node:fs";
+import { turnAt, dwellMs, boundaries, boundariesOf, nextStop, prevStop, DWELL } from "../js/timing.js";
 import { parseMoves } from "../js/lib/notation.js";
 
-test("a turn lasts twice --dur-3, over the speed; none when motion is off", () => {
-  assert.equal(turnMsFor(260, 1), 520);
-  assert.equal(turnMsFor(260, 2), 260);
-  assert.equal(turnMsFor(260, 0.25), 2080);
-  assert.equal(turnMsFor(0, 1), 0);
+const css = fs.readFileSync(new URL("../css/tokens.css", import.meta.url), "utf8");
+const ms = (name) => Number(css.match(new RegExp(`--${name}: ([\\d.]+)ms`))[1]);
+
+test("a turn lifts, turns and drops, in the tokens' time; a half turn takes longer", () => {
+  const times = { lift: ms("lift"), turn: ms("turn"), drop: ms("drop") }, all = times.lift + times.turn + times.drop;
+  assert.deepEqual([times.lift, times.turn, times.drop, ms("turn-half"), ms("gap")], [160, 460, 160, 640, 620]);
+  assert.deepEqual(turnAt(0, times), { rise: 0, t: 0, done: false });
+  assert.deepEqual(turnAt(times.lift, times), { rise: 1, t: 0, done: false }, "lifted before it turns");
+  assert.deepEqual(turnAt(times.lift + times.turn, times), { rise: 1, t: 1, done: false }, "round before it drops");
+  assert.deepEqual(turnAt(all, times), { rise: 0, t: 1, done: true });
+  let last = 0;
+  for (let at = 0; at <= all; at += 10) { const { t, rise } = turnAt(at, times); assert.ok(t >= last && t <= 1 && rise >= 0 && rise <= 1); last = t; }
   assert.equal(dwellMs(1), DWELL);
   assert.equal(dwellMs(2), DWELL / 2);
 });

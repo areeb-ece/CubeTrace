@@ -1,19 +1,21 @@
-// The 3D cube as flat polygons in painting order, for a Canvas 2D view (PLAN.md D2).
-// Pure: no DOM. A view paints the list from first to last and gets a correct picture:
-//   - faces turned away from the camera are dropped (every cubie is a convex box);
-//   - during a turn the cube is split into slabs by planes across the turning axis, and
-//     those planes don't move as the slab turns, so the slabs are painted far to near
-//     exactly; inside a slab, cubies are painted far to near by their centres.
+// The cube in space, as plain numbers: the camera, the cube's polygons in painting order,
+// and where the marks on a piece go (its outline, its thread, the turn's arrow). Pure: no
+// DOM. A view paints the polygons from first to last and gets a correct picture:
+//   - the cube is cut into its three layers across the turning axis. The planes between
+//     them don't move as a layer turns, so layers painted far to near never cover a nearer one;
+//   - each layer is a box, so the faces of it that face the camera don't overlap.
 // tests/scene.test.js checks the order against a per-pixel depth test.
 import { POS } from "./rot.js";
-import { IDS, NORMALS, stickerHome } from "./cube.js";
+import { NORMALS } from "./cube.js";
+import { cubies, READ } from "./cubies.js";
 import { moveFrom } from "./moves.js";
 
 const AXES = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-const HALF = 0.5;     // half a cubie
-const INSET = 0.07;   // the plastic left round a sticker
-const RAISE = 0.004;  // stickers sit just above the body
-export const LIFT = 0.12; // how far a turning outer slab rises off the cube
+const HALF = 0.5;              // half a cubie
+const STICKER = 0.445;         // half a sticker: the rest is the plastic round it
+export const SMALL = 0.62;     // a solved piece that has moved away has its stickers this size
+export const GAP = 0.055;      // the hairline at the layer that turns next
+export const LIFT = 0.085;     // how much further it rises while it turns
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
@@ -30,129 +32,132 @@ export function rotateAbout(v, axis, angle) {
   return [x * c - y * s, x * s + y * c, z];
 }
 
-/** How far (signed, along the axis) the turning slab is lifted at progress t: outer slabs only. */
-export function liftOf(m, t) {
-  if (m.layers.length >= 3 || m.layers.includes(0)) return 0;
-  return LIFT * Math.sin(Math.PI * Math.min(1, Math.max(0, t))) * Math.sign(m.layers[0]);
-}
-
-/** The signed angle of a whole move, in radians. */
+/** The signed angle of a whole move, in radians. A half turn goes the way it is written. */
 export const moveAngle = (m) => (m.q === 3 ? -1 : m.q) * (Math.PI / 2);
 
-/** Camera: yaw (from the front towards the right), pitch (above the horizon), distance, focal length. */
-export const DEFAULT_CAMERA = { yaw: (32 * Math.PI) / 180, pitch: (28 * Math.PI) / 180, dist: 11, focal: 3.2 };
+/**
+ * Camera: yaw (from the front towards the right), pitch (above the horizon), distance and
+ * focal length (equal, so one unit at the cube's middle is one unit on screen). roll turns
+ * the cube itself over about the front-to-back axis.
+ */
+export const DEFAULT_CAMERA = { yaw: 0.56, pitch: 0.47, dist: 13, focal: 13 };
 
 export function cameraBasis(cam) {
-  const eye = [Math.cos(cam.pitch) * Math.sin(cam.yaw), Math.sin(cam.pitch), Math.cos(cam.pitch) * Math.cos(cam.yaw)].map((v) => v * cam.dist);
-  const fwd = norm(scale(eye, -1));
-  const right = norm(cross(fwd, [0, 1, 0]));
-  const up = cross(right, fwd);
+  let eye = [Math.cos(cam.pitch) * Math.sin(cam.yaw), Math.sin(cam.pitch), Math.cos(cam.pitch) * Math.cos(cam.yaw)].map((v) => v * cam.dist);
+  let fwd = norm(scale(eye, -1));
+  let right = norm(cross(fwd, [0, 1, 0]));
+  let up = cross(right, fwd);
+  if (cam.roll) [eye, fwd, right, up] = [eye, fwd, right, up].map((v) => rotateAbout(v, 2, -cam.roll));
   return { eye, fwd, right, up, focal: cam.focal };
 }
-/** World point → [x, y, depth], x right and y down, in units where the cube is about 2 wide. */
+/** World point → [x, y, depth], x right and y down. */
 export function projectPoint(b, p) {
   const v = sub(p, b.eye), z = dot(v, b.fwd);
   return [(dot(v, b.right) / z) * b.focal, (-dot(v, b.up) / z) * b.focal, z];
 }
 
 /**
+ * A camera on a canvas: unit pixels to a cubie, the cube's middle at (cx, cy).
+ * p(point) → [x, y, depth] in pixels; sees(c, n): does a face at c with normal n face it?
+ */
+export function projector({ camera = DEFAULT_CAMERA, unit = 1, cx = 0, cy = 0 } = {}) {
+  const b = cameraBasis(camera);
+  return {
+    camera, unit, cx, cy, eye: b.eye,
+    p(v) { const q = projectPoint(b, v); return [cx + q[0] * unit, cy + q[1] * unit, q[2]]; },
+    sees: (c, n) => dot(n, sub(b.eye, c)) > 1e-6,
+  };
+}
+
+/** The corners of a square at c, k either side along u and v. */
+const quad = (c, u, v, k, kv = k) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => add(c, add(scale(u, a * k), scale(v, b * kv))));
+
+/**
+ * Where a move has its pieces: place(point, layer) and dir(normal, layer) for the layer
+ * (-1, 0 or 1 along the move's axis) the piece is in. turn: { move, t, rise }: t of the way
+ * round, risen by `rise`. An outer layer rises off the cube; a middle one can't, so the
+ * outer two stand off it instead; a whole-cube turn has no gap.
+ */
+export function turning(turn) {
+  const m = turn?.move, angle = m ? moveAngle(m) * (turn.t || 0) : 0, rise = turn?.rise || 0;
+  const on = (l) => !!m && m.layers.includes(l);
+  const shift = { "-1": 0, 0: 0, 1: 0 };
+  if (m && m.layers.length < 3) {
+    if (on(1) || on(-1)) for (const l of m.layers) shift[l] = (on(1) ? 1 : -1) * rise;
+    else { shift[1] = rise; shift[-1] = -rise; }
+  }
+  const axis = m ? m.axis : 1;
+  return {
+    axis, shift, on,
+    dir: (n, l) => (on(l) && angle ? rotateAbout(n, axis, angle) : n),
+    place: (p, l) => { const q = on(l) && angle ? rotateAbout(p, axis, angle) : p; return shift[l] ? add(q, scale(AXES[axis], shift[l])) : q; },
+  };
+}
+
+/**
  * The polygons of state s, painted in order.
- * opts.turn: { move, t } to draw move partway (t from 0 to 1), lifted off the rest.
- * opts.camera, opts.mirrors (draw the hidden faces reflected beside the cube).
- * Each polygon: { pts (2D), id (cubie), face (world face at rest), kind: "body" |
- * "sticker" | "mirror", home (the sticker's home face, for its colour), normal, centre }.
+ * opts.view: a projector(). opts.turn: as turning(). opts.size(id): a piece's sticker size
+ * (1, or SMALL). Each polygon: { kind: "body" | "sticker", face (at rest), pts }; a sticker
+ * also has { id, pos, home, cell (its whole square, plastic included), on(a, b): the point a
+ * of the way right and b up its own axes, in sticker widths }.
  */
 export function buildScene(s, opts = {}) {
-  const cam = cameraBasis(opts.camera || DEFAULT_CAMERA);
-  const tm = opts.turn?.move, t = opts.turn?.t ?? 0;
-  const angle = tm ? moveAngle(tm) * t : 0;
-  const lift = tm ? liftOf(tm, t) : 0;
-  const inSlab = (id) => !!tm && tm.layers.includes(POS[s.pos[id]][tm.axis]);
-  const place = (id, p) => {
-    if (!inSlab(id)) return p;
-    let q = rotateAbout(p, tm.axis, angle);
-    if (lift) q = add(q, scale(AXES[tm.axis], lift));
-    return q;
-  };
-  const dir = (id, n) => (inSlab(id) ? rotateAbout(n, tm.axis, angle) : n);
-
-  const cubies = [];
-  for (const id of IDS) {
-    const c = POS[s.pos[id]];
-    const polys = [];
+  const view = opts.view || projector(), T = turning(opts.turn), ax = T.axis, e = view.eye[ax], out = [];
+  const far = (l) => { const c = l + T.shift[l]; return Math.max(0, Math.abs(e - c) - HALF); };
+  for (const l of [-1, 0, 1].sort((a, b) => far(b) - far(a))) {
     for (const face of "UDLRFB") {
-      const n = NORMALS[face];
-      const nw = dir(id, n);
-      const fc = place(id, add(c, scale(n, HALF)));
-      if (dot(nw, sub(cam.eye, fc)) <= 0) continue; // faces away
-      const [u, v] = faceAxes(n);
-      const quad = (h, raise) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => place(id, add(add(c, scale(n, HALF + raise)), add(scale(u, a * h), scale(v, b * h)))));
-      const project = (pts) => pts.map((p) => projectPoint(cam, p));
-      polys.push({ kind: "body", id, face, pts: project(quad(HALF, 0)), normal: nw, centre: fc });
-      const home = stickerHome(s, id, face);
-      if (home) polys.push({ kind: "sticker", id, face, home, pts: project(quad(HALF - INSET, RAISE)), normal: nw, centre: fc });
+      const n = NORMALS[face], across = n[ax] !== 0, [u, v] = READ[face];
+      const c = [0, 1, 2].map((i) => (i === ax ? l + n[i] * HALF : n[i] * 3 * HALF));
+      if (!view.sees(T.place(c, l), T.dir(n, l))) continue;
+      const pts = quad(c, u, v, !across && u[ax] ? HALF : 3 * HALF, !across && v[ax] ? HALF : 3 * HALF).map((q) => view.p(T.place(q, l)));
+      out.push({ kind: "body", face, layer: l, pts });
     }
-    if (polys.length) cubies.push({ id, centre: place(id, c), far: tm ? slabDistance(tm, c[tm.axis], cam.eye[tm.axis]) : 0, polys });
-  }
-
-  // Slabs far to near (the eye's distance from the slab along the axis), then cubies.
-  const d = (p) => Math.hypot(...sub(p, cam.eye));
-  cubies.sort((a, b) => (a.far !== b.far ? b.far - a.far : d(b.centre) - d(a.centre)));
-
-  const out = opts.mirrors ? mirrorPolys(s, cam) : [];
-  for (const c of cubies) out.push(...c.polys);
-  return out;
-}
-
-// Runs of layers: a slab turning layers {0, 1} is one run, layer -1 another; a turning
-// middle slice makes three. Planes between runs stay put as the slab turns, so a run the
-// eye is further from (along the axis) can never cover a nearer one.
-function slabDistance(m, layer, eye) {
-  const runs = [];
-  for (const l of [-1, 0, 1]) {
-    const on = m.layers.includes(l);
-    if (!runs.length || runs[runs.length - 1].on !== on) runs.push({ on, ls: [] });
-    runs[runs.length - 1].ls.push(l);
-  }
-  const r = runs.find((r) => r.ls.includes(layer));
-  const lo = Math.min(...r.ls) - HALF - LIFT, hi = Math.max(...r.ls) + HALF + LIFT;
-  return eye < lo ? lo - eye : eye > hi ? eye - hi : 0;
-}
-
-/** Two unit vectors spanning a face with normal n. */
-function faceAxes(n) {
-  if (n[0]) return [[0, 0, 1], [0, 1, 0]];
-  if (n[1]) return [[1, 0, 0], [0, 0, 1]];
-  return [[1, 0, 0], [0, 1, 0]];
-}
-
-// The faces the camera can't see, reflected in a mirror placed beyond each of them, so
-// they show beside the cube. Painted before the cube (they are further away).
-const MIRROR_GAP = 3.3;
-// The back pane would sit straight behind the cube from the usual camera, so it slides
-// out to the right, past the cube's edge (the side and bottom panes are clear already).
-const MIRROR_SHIFT = { B: [3.1, 0.4, 0] };
-function mirrorPolys(s, cam) {
-  const out = [];
-  for (const face of "UDLRFB") {
-    const n = NORMALS[face];
-    if (dot(n, cam.eye) > 0) continue; // visible already
-    const k = n.findIndex((v) => v !== 0), side = n[k];
-    const shift = MIRROR_SHIFT[face] || [0, 0, 0];
-    const reflect = (p) => { const q = p.slice(); q[k] = 2 * side * MIRROR_GAP - q[k]; return add(q, shift); };
-    const [u, v] = faceAxes(n);
-    for (const id of IDS) {
-      const c = POS[s.pos[id]];
-      if (c[k] !== side) continue;
-      const home = stickerHome(s, id, face);
-      if (!home) continue;
-      const quad = (h) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => projectPoint(cam, reflect(add(add(c, scale(n, HALF)), add(scale(u, a * h), scale(v, b * h))))));
-      out.push({ kind: "mirror-body", id, face, pts: quad(HALF), normal: scale(n, -1), centre: reflect(add(c, scale(n, HALF))) });
-      out.push({ kind: "mirror", id, face, home, pts: quad(HALF - INSET), normal: scale(n, -1), centre: reflect(add(c, scale(n, HALF))) });
+    for (const c of cubies(s)) {
+      if (c.at[ax] !== l) continue;
+      for (const st of c.stickers) {
+        const mid = add(c.at, scale(st.n, HALF));
+        if (!view.sees(T.place(mid, l), T.dir(st.n, l))) continue;
+        out.push(stickerPoly(view, c, st, mid, (q) => T.place(q, l), opts.size?.(c.id) ?? 1));
+      }
     }
   }
   return out;
 }
+function stickerPoly(view, c, st, mid, place, size) {
+  const at = (q) => view.p(place(q)), k = STICKER * size;
+  return {
+    kind: "sticker", id: c.id, pos: c.pos, face: st.face, home: st.home,
+    pts: quad(mid, st.u, st.v, k).map(at), cell: quad(mid, st.u, st.v, HALF).map(at),
+    on: (a, b) => at(add(mid, add(scale(st.u, a * size), scale(st.v, b * size)))),
+    // the same, but along the face's own right and up, for a letter that must stay upright
+    upright: (a, b) => at(add(mid, add(scale(READ[st.face][0], a * size), scale(READ[st.face][1], b * size)))),
+  };
+}
+
+// How far each hidden face slides out, in cubies: as little as leaves every place a piece
+// can sit in sight, from the usual camera (tests/scene.test.js), so any answer can be given.
+const SLIDE = { L: 2.45, D: 2.2, B: 1.9, R: 2.45, U: 2.2, F: 1.9 };
+/** The faces the camera can't see. */
+export const hiddenFaces = (view) => [..."LDBRUF"].filter((f) => !view.sees(scale(NORMALS[f], 3 * HALF), NORMALS[f]));
+const slid = (f, out) => scale(NORMALS[f], SLIDE[f] * out);
+/**
+ * The hidden faces, slid straight out from the cube (`out` of the way, 0 to 1), to be
+ * painted before it: polygons as buildScene's, with kind "pane" and "pane-sticker".
+ */
+export function buildPanes(s, view, out = 1, size) {
+  const res = [];
+  for (const f of hiddenFaces(view)) {
+    const n = NORMALS[f], [u, v] = READ[f], off = slid(f, out);
+    res.push({ kind: "pane", face: f, pts: quad(add(scale(n, 3 * HALF), off), u, v, 3 * HALF).map(view.p) });
+    for (const c of cubies(s)) for (const st of c.stickers) {
+      if (st.face === f) res.push({ ...stickerPoly(view, c, st, add(add(c.at, scale(n, HALF)), off), (q) => q, size?.(c.id) ?? 1), kind: "pane-sticker" });
+    }
+  }
+  return res;
+}
+/** The squares of the place `pos` on the slid-out faces. k: half a square (HALF for the whole cell). */
+export const paneCells = (pos, view, out = 1, k = HALF) => hiddenFaces(view).filter((f) => dot(NORMALS[f], POS[pos]) === 1)
+  .map((f) => quad(add(add(POS[pos], scale(NORMALS[f], HALF)), slid(f, out)), ...READ[f], k).map(view.p));
 
 /** The topmost polygon under 2D point [x, y] (same units as pts), or null. */
 export function pick(polys, x, y, kinds = ["sticker", "body"]) {
@@ -187,91 +192,103 @@ export function hull(points) {
   return half(p).concat(half(p.slice().reverse()));
 }
 
-// ── turn anatomy ──
-// Which side of the cube a move's arrow sits on: the face the move follows (M follows L,
-// E follows D, S follows F; x like R, y like U, z like F; a wide move like its face).
-const FOLLOWS = { R: 1, L: -1, U: 1, D: -1, F: 1, B: -1, M: -1, E: -1, S: 1, x: 1, y: 1, z: 1, r: 1, l: -1, u: 1, d: -1, f: 1, b: -1 };
-const ARROW_SIDE = 1.75;  // the arrow's plane, just outside the face (the cube's half-width is 1.5)
-const ARROW_R = 1.25;     // the arrow's radius about the axis
-const ARROW_SWEEP = (260 * Math.PI) / 180;
-const ARROW_HEAD = 0.32;  // radians of arc the head covers
-const AXIS_REACH = 1.5 + 0.9;
+/** The cube's outline on screen. */
+export const silhouette = (view) => hull([-1.5, 1.5].flatMap((x) => [-1.5, 1.5].flatMap((y) => [-1.5, 1.5].map((z) => view.p([x, y, z]).slice(0, 2)))));
+
+// ── marks on a piece ──
+const inLayer = (p, m) => m.layers.includes(p[m.axis]);
+const visibleFaces = (pos, view, T) => Object.keys(NORMALS).filter((f) => dot(NORMALS[f], POS[pos]) === 1)
+  .filter((f) => { const l = POS[pos][T.axis]; return view.sees(T.place(add(POS[pos], scale(NORMALS[f], HALF)), l), T.dir(NORMALS[f], l)); });
 
 /**
- * What a turn draws besides the cube, projected like buildScene's polygons:
- *   slab   the outline of the turning layers (convex hull of their box, turned and lifted as in the scene)
- *   axis   [[x, y], [x, y]]: the line the slab turns about, reaching 0.9 past the cube both ways
- *   arc    the arrow's shaft; arc3 the same in world coordinates
- *   heads  arrowhead triangles (two for a half turn); double: true for a half turn
- *   side   +1 or -1: which side of the cube the arrow is on
- * The arrow runs the way the pieces turn (rotateAbout with moveAngle's sign), and its
- * gap is turned away from the camera so the visible part is whole.
+ * The outline of a place as one loop on screen: the edges of its visible squares that
+ * they don't share. Null when none of them can be seen. turn: as turning().
  */
-export function turnGuides(state, m, t = 0, camera = DEFAULT_CAMERA) {
-  const cam = cameraBasis(camera), ax = m.axis;
-  const flat = (p) => projectPoint(cam, p).slice(0, 2);
-  const e1 = AXES[(ax + 1) % 3], e2 = AXES[(ax + 2) % 3]; // e2 = axis × e1: positive turns go e1 → e2
-  const at = (a, b, c) => { const p = [0, 0, 0]; p[ax] = a; p[(ax + 1) % 3] = b; p[(ax + 2) % 3] = c; return p; };
-
-  const angle = moveAngle(m) * t, lift = liftOf(m, t);
-  const lo = Math.min(...m.layers) - HALF, hi = Math.max(...m.layers) + HALF, W = 3 * HALF;
-  const slab = hull([lo, hi].flatMap((a) => [-W, W].flatMap((b) => [-W, W].map((c) => {
-    const q = rotateAbout(at(a, b, c), ax, angle);
-    q[ax] += lift;
-    return flat(q);
-  }))));
-
-  const axis = [-AXIS_REACH, AXIS_REACH].map((a) => flat(at(a, 0, 0)));
-
-  const side = FOLLOWS[m.name], sgn = m.q === 3 ? -1 : 1;
-  const centre = scale(AXES[ax], side * ARROW_SIDE);
-  const radial = (phi) => add(scale(e1, Math.cos(phi)), scale(e2, Math.sin(phi)));
-  const onRing = (phi) => add(centre, scale(radial(phi), ARROW_R));
-  const away = scale(cam.eye, -1);
-  const au = dot(away, e1), av = dot(away, e2);
-  const gapAt = Math.hypot(au, av) < 1e-3 ? Math.PI / 2 : Math.atan2(av, au);
-  const gap = 2 * Math.PI - ARROW_SWEEP;
-  const phi0 = gapAt + sgn * (gap / 2), phiEnd = phi0 + sgn * ARROW_SWEEP;
-  const N = 48, phiBase = phiEnd - sgn * ARROW_HEAD;
-  const arc3 = [];
-  for (let k = 0; k <= N; k++) arc3.push(onRing(phi0 + ((phiBase - phi0) * k) / N));
-  const head = (phi) => {
-    const base = phi - sgn * ARROW_HEAD, r = radial(base);
-    return [onRing(phi), add(onRing(base), scale(r, 0.14)), add(onRing(base), scale(r, -0.14))].map(flat);
-  };
-  const heads = [head(phiEnd)];
-  if (m.q === 2) heads.push(head((phi0 + phiEnd) / 2));
-  return { slab, axis, arc: arc3.map(flat), arc3, heads, double: m.q === 2, side };
-}
-
-/**
- * The 12 edges of the cubie-sized box at grid position `pos` (an index, as in rot.js),
- * projected like buildScene's polygons: [{ a: [x, y], b: [x, y], visible }]. visible is
- * true for an edge on an outer face of the cube that faces the camera: the others lie
- * inside the cube, behind other pieces, and are not worth drawing. A ghost is the
- * dashed outline of where a piece was.
- */
-export function ghostEdges(pos, camera = DEFAULT_CAMERA) {
-  const cam = cameraBasis(camera), c = POS[pos], out = [];
-  // the face of the box with normal ±axis k: on the cube's skin, and turned toward the eye
-  const shows = (k, sgn) => {
-    if (c[k] * sgn !== 1) return false;
-    const n = [0, 0, 0];
-    n[k] = sgn;
-    return dot(n, sub(cam.eye, add(c, scale(n, HALF)))) > 0;
-  };
-  for (let k = 0; k < 3; k++) {
-    const a = (k + 1) % 3, b = (k + 2) % 3;
-    for (const sa of [-1, 1]) for (const sb of [-1, 1]) {
-      const end = (t) => {
-        const q = c.slice();
-        q[k] += t * HALF; q[a] += sa * HALF; q[b] += sb * HALF;
-        return projectPoint(cam, q).slice(0, 2);
-      };
-      out.push({ a: end(-1), b: end(1), visible: shows(a, sa) || shows(b, sb) });
+export function slotOutline(pos, view, turn) {
+  const T = turning(turn), c = POS[pos], l = c[T.axis], edges = new Map(), key = (p) => p.join();
+  for (const f of visibleFaces(pos, view, T)) {
+    const q = quad(add(c, scale(NORMALS[f], HALF)), ...READ[f], HALF);
+    for (let i = 0; i < 4; i++) {
+      const a = q[i], b = q[(i + 1) % 4], k = [key(a), key(b)].sort().join("|");
+      if (edges.has(k)) edges.delete(k); else edges.set(k, [a, b]);
     }
   }
-  return out;
+  const rest = [...edges.values()];
+  if (!rest.length) return null;
+  const loop = rest.shift().slice();
+  while (rest.length) {
+    const end = key(loop.at(-1)), i = rest.findIndex(([a, b]) => key(a) === end || key(b) === end);
+    if (i < 0) break;
+    const [[a, b]] = rest.splice(i, 1);
+    loop.push(key(a) === end ? b : a);
+  }
+  loop.pop();
+  return loop.map((p) => view.p(T.place(p, l)).slice(0, 2));
+}
+/** The visible squares of a place on the cube, each as its four corners. k: half a square. */
+export const slotCells = (pos, view, k = HALF) => visibleFaces(pos, view, turning()).map((f) => quad(add(POS[pos], scale(NORMALS[f], HALF)), ...READ[f], k).map(view.p));
+/** Does any of the piece's stickers face away? */
+export const turnedAway = (pos, view, turn) => visibleFaces(pos, view, turning(turn)).length < POS[pos].filter(Boolean).length;
+
+/** Where a place's thread runs: the middle of an edge's spine, just inside a corner's tip. */
+export const spine = (pos) => scale(POS[pos], POS[pos].filter(Boolean).length === 3 ? 1.34 : 1.5);
+/** The path of a piece at `pos` as move m carries it, `t` of the way: points in space (one, when m doesn't). */
+export function hop(pos, m, t = 1, n = 22) {
+  const p = spine(pos);
+  if (!inLayer(POS[pos], m)) return [p];
+  return Array.from({ length: n + 1 }, (_, i) => rotateAbout(p, m.axis, (moveAngle(m) * t * i) / n));
+}
+/** Is a point on the cube's skin on a side that faces the camera? */
+export const onShow = (q, view) => [0, 1, 2].some((a) => Math.abs(q[a]) > 1.3 && view.sees(q, scale(AXES[a], Math.sign(q[a]))));
+/** From the cube's middle through screen point p, the point `d` pixels clear of its outline. */
+export function outside(p, view, d) {
+  const sil = silhouette(view), c = view.p([0, 0, 0]);
+  let dx = p[0] - c[0], dy = p[1] - c[1];
+  const len = Math.hypot(dx, dy) || 1;
+  dx /= len; dy /= len;
+  let t = 0;
+  while (t < 2000 && inside(sil, c[0] + dx * t, c[1] + dy * t)) t += 2;
+  return [c[0] + dx * (t + d), c[1] + dy * (t + d)];
+}
+
+const segDist = (p, a, b) => {
+  const x = b[0] - a[0], y = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * x + (p[1] - a[1]) * y) / (x * x + y * y)));
+  return Math.hypot(p[0] - a[0] - x * t, p[1] - a[1] - y * t);
+};
+/**
+ * The turn's arrow: 25 points along a ring round the layer, running the way the pieces
+ * turn. Of the whole ring it picks the stretch that covers least of the cube, stays inside
+ * the box [w, h] and keeps clear of `avoid` ([[x, y, radius], …]).
+ * → { pts (on screen), pts3 (in space) }
+ */
+export function turnArrow(m, view, [w, h], avoid = []) {
+  const sil = silhouette(view), ax = m.axis, away = m.layers.length > 1 ? 0 : m.layers[0] * 1.12;
+  const span = ((m.q === 2 ? 118 : 74) * Math.PI) / 180, dir = Math.sign(moveAngle(m));
+  let best = null;
+  for (const r of [2.3, 2.5, 2.75]) for (let d = 0; d < 360; d += 6) {
+    const pts = [], pts3 = [];
+    let score = (2.3 - r) * 6;
+    for (let i = 0; i <= 24; i++) {
+      const a = (d * Math.PI) / 180 + (dir * span * i) / 24, v = [0, 0, 0];
+      v[ax] = away; v[(ax + 1) % 3] = r * Math.cos(a); v[(ax + 2) % 3] = r * Math.sin(a);
+      const q = view.p(v);
+      pts3.push(v); pts.push(q);
+      const edge = Math.min(...sil.map((s, j) => segDist(q, s, sil[(j + 1) % sil.length])));
+      score += inside(sil, q[0], q[1]) ? -6 : edge < 12 ? -2 : 1;
+      score += (view.camera.dist - q[2]) * 0.16; // nearer is easier to read
+      if (q[0] < 16 || q[1] < 16 || q[0] > w - 16 || q[1] > h - 16) score -= 8;
+      for (const [x, y, rad] of avoid) if (Math.hypot(x - q[0], y - q[1]) < rad) score -= 5;
+    }
+    if (!best || score > best.score) best = { score, pts, pts3 };
+  }
+  return { pts: best.pts, pts3: best.pts3 };
+}
+
+/** Two unit vectors spanning a face with normal n. */
+function faceAxes(n) {
+  if (n[0]) return [[0, 0, 1], [0, 1, 0]];
+  if (n[1]) return [[1, 0, 0], [0, 0, 1]];
+  return [[1, 0, 0], [0, 1, 0]];
 }
 
 /**

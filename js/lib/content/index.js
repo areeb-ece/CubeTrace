@@ -5,7 +5,7 @@ import { parse, format } from "../notation.js";
 import { caseOf, mirrorLR, mirrorFR, keyModUAlg } from "../algebra.js";
 import { HOLDINGS } from "../roles.js";
 import { POS } from "../rot.js";
-import { IDS, kindOf, stickerHome, reorient } from "../cube.js";
+import { IDS, stickerHome, reorient } from "../cube.js";
 import { posIndex } from "../rot.js";
 import { twistAt, flipAt } from "../pieces.js";
 import { BEGINNER } from "./beginner.js";
@@ -32,22 +32,35 @@ function build(c, holding) {
   return { ...c, alg: format(moves), moves, parts: ranges, start };
 }
 
-// F2L: which of five groups a case is in, read off its start state.
-const PAIR = IDS.filter((id) => { const p = POS[HOLDINGS.yellowUp.pos[id]]; return kindOf(id) !== "centre" && p[0] === 1 && p[2] === 1 && p[1] < 1; });
+// F2L: each case's group and name, read off its start state. The rule: with the corner above
+// its slot, as every case starts, say where its white is, where the edge is, and which of
+// the edge's colours faces up. The heading carries the first part, the picture the rest.
 export const F2L_GROUPS = [
-  { id: "up-white-up", name: "Corner on top, white facing up", short: "White up" },
-  { id: "up-white-side", name: "Corner on top, white on the side", short: "White on the side" },
-  { id: "corner-slot", name: "Corner in the slot, edge on top", short: "Corner in slot" },
-  { id: "edge-slot", name: "Edge in the slot, corner on top", short: "Edge in slot" },
-  { id: "both-slot", name: "Both in the slot", short: "Both in slot" },
+  { id: "up-white-up", name: "White up" },
+  { id: "up-white-front", name: "White in front" },
+  { id: "up-white-right", name: "White on the right" },
+  { id: "corner-slot", name: "Corner in slot" },
+  { id: "edge-slot", name: "Edge in slot" },
+  { id: "both-slot", name: "Both in slot" },
 ];
-function f2lGroup(s) {
-  const corner = PAIR.find((id) => kindOf(id) === "corner"), edge = PAIR.find((id) => kindOf(id) === "edge");
-  const cTop = POS[s.pos[corner]][1] === 1, eTop = POS[s.pos[edge]][1] === 1;
-  if (!cTop && !eTop) return "both-slot";
-  if (!cTop) return "corner-slot";
-  if (!eTop) return "edge-slot";
-  return stickerHome(s, corner, "U") === "U" ? "up-white-up" : "up-white-side";
+const WHITE = { U: "white up", D: "corner right", F: "white in front", R: "white on the right", L: "white on the left" };
+const EDGE_AT = { F: "in front", R: "on the right", B: "at the back", L: "on the left" };
+/**
+ * s: a case's start state; left: it is the front-left slot's (the mirror image).
+ * → { group, label ("Edge on the right, green up"), name ("White up: edge on the right,
+ * green up"), order }
+ */
+export function f2lWords(s, left = false) {
+  const side = left ? -1 : 1, here = (y) => (id) => { const p = POS[HOLDINGS.yellowUp.pos[id]]; return p[0] === side && p[2] === 1 && p[1] === y; };
+  const corner = IDS.find(here(-1)), edge = IDS.find(here(0)), onTop = (s, id) => POS[s.pos[id]][1] === 1;
+  const white = [..."UDFRL"].find((f) => stickerHome(s, corner, f) === "U"), e = POS[s.pos[edge]];
+  const at = e[2] === 1 ? "F" : e[2] === -1 ? "B" : e[0] === 1 ? "R" : "L", green = (face) => stickerHome(s, edge, face) === "F", up = green("U") ? "green up" : `${left ? "red" : "orange"} up`;
+  const order = "UDFRL".indexOf(white) * 100 + (onTop(s, corner) ? "FRBL".indexOf(at) : 0) * 10 + (green(onTop(s, edge) ? "U" : "F") ? 0 : 1);
+  const [group, label] = !onTop(s, corner) ? [onTop(s, edge) ? 3 : 5, `${WHITE[white]}, ${onTop(s, edge) ? up : green("F") ? "edge right" : "edge flipped"}`]
+    : !onTop(s, edge) ? [4, `${WHITE[white]}, ${green("F") ? "edge right" : "edge flipped"}`]
+    : [white === "U" ? 0 : white === "F" ? 1 : 2, `edge ${EDGE_AT[at]}, ${up}`];
+  const head = group === 2 && left ? "White on the left" : F2L_GROUPS[group].name;
+  return { group: F2L_GROUPS[group].id, label: label[0].toUpperCase() + label.slice(1), name: `${head}: ${label}`, order };
 }
 
 // Where the front-right pair is (the cube as the algorithms hold it from solved).
@@ -57,10 +70,8 @@ function pairKey(s) { s = reorient(s); return `${s.pos[PC]}.${twistAt(s, s.pos[P
 function f2lStep() {
   const step = CFOP_STEPS.f2l;
   const cases = F2L.map((alg, i) => build({ id: `f2l-${i + 1}`, alg }, "yellowUp"));
-  for (const c of cases) c.group = f2lGroup(c.start);
-  // number within each group, in the order the groups are taught
-  for (const g of F2L_GROUPS) cases.filter((c) => c.group === g.id).forEach((c, i) => { c.name = `${g.short} ${i + 1}`; c.recognition = g.name + "."; });
-  cases.sort((a, b) => F2L_GROUPS.findIndex((g) => g.id === a.group) - F2L_GROUPS.findIndex((g) => g.id === b.group));
+  for (const c of cases) Object.assign(c, f2lWords(c.start), { recognition: "" }); // the name says it all
+  cases.sort((a, b) => F2L_GROUPS.findIndex((g) => g.id === a.group) - F2L_GROUPS.findIndex((g) => g.id === b.group) || a.order - b.order);
   // partners through the slot's diagonal: the same pair position, mirrored
   const byKey = new Map(cases.map((c) => [keyModUAlg(c.moves, { part: pairKey }), c]));
   for (const c of cases) { const m = byKey.get(keyModUAlg(mirrorFR(c.moves), { part: pairKey })); c.diagonal = m && m !== c ? m.id : null; }

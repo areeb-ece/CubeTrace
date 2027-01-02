@@ -163,8 +163,7 @@ test("F2L: 41 cases, distinct up to U; with solved, all 42 positions of a pair",
 test("F2L groups and mirrors", () => {
   const cases = step("f2l").cases;
   const count = (g) => cases.filter((c) => c.group === g).length;
-  assert.deepEqual(["up-white-up", "up-white-side", "corner-slot", "edge-slot", "both-slot"].map(count), [count("up-white-up"), count("up-white-side"), 6, 6, 5]);
-  assert.equal(count("up-white-up") + count("up-white-side"), 24);
+  assert.deepEqual(["up-white-up", "up-white-front", "up-white-right", "corner-slot", "edge-slot", "both-slot"].map(count), [8, 8, 8, 6, 6, 5]);
   const byId = new Map(cases.map((c) => [c.id, c]));
   for (const c of cases) {
     if (c.diagonal) assert.equal(byId.get(c.diagonal).diagonal, c.id, `${c.id}: diagonal partner is mutual`);

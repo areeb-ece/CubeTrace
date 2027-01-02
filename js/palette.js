@@ -1,92 +1,64 @@
-// Canvas can't read CSS variables, so the drawing colours are resolved here from the
-// shared palette, once per theme. One role, one token, in every view.
+// The drawing colours. Canvas can't read CSS variables, so the tokens the drawings use are
+// read from css/tokens.css here, once per scheme.
 //
-// The sticker colours and the cube's body are the one exception to "no raw colours":
-// they are identities, not theme hues, so they are the same in every theme and never
-// reach CSS. tests/themes.test.js checks them against the body and each other. Nothing
-// here touches the document until palette() is called, so Node can import the constants.
-import { luminance, mix, desaturate, toHex } from "./lib/colour.js";
+// The sticker colours and the cube's body are the one exception to "no raw colours": they
+// are the cube's own, the same in both schemes, and never reach CSS. tests/themes.test.js
+// checks them against the body, the grounds and each other. Nothing here touches the
+// document until palette() is called, so Node can import the rest.
+import { blend } from "./lib/colour.js";
 
-const ROLES = {
-  setup: "--c0",      // the pieces an algorithm sets up (and puts back)
-  trigger: "--c2",    // the repeated core of an algorithm
-  insert: "--c5",     // the move that inserts
-  trail: "--c3",      // where a piece has been
-  ink: "--ink", ink2: "--ink-2", ink3: "--ink-3", ink4: "--ink-4",
-  rule: "--rule", rule2: "--rule-2", sheet: "--sheet", card: "--card", bg: "--bg",
-  accent: "--accent", tint: "--tint", well: "--well",
-};
-
-/** The plastic: near-black, so a sticker never touches the page and one palette suits every sheet. */
+/** The plastic. Marks on the cube are drawn in it too, as if cut through the sticker. */
 export const BODY = "#101114";
+/** The core of every mark on the cube, in a casing of BODY. */
+export const CORE = "#FFFFFF";
 /** Sticker colour by home face: white U, yellow D, green F, blue B, red R, orange L. */
 export const STICKERS = { U: "#F2F2EE", D: "#FFD60A", F: "#18A957", B: "#2A62D6", R: "#D4261E", L: "#FF7F11" };
 /** The letter written on a sticker when letters are on. */
 export const LETTERS = { U: "W", D: "Y", F: "G", B: "B", R: "R", L: "O" };
 
-/** Black on a light sticker, white on a dark one. */
-export const inkOn = (hex) => (luminance(hex) > 0.18 ? "#000000" : "#FFFFFF");
+/**
+ * The cut marks, the second cue for colour: "dot", or strokes [x0, y0, x1, y1] in sticker
+ * widths from its middle. Opposite faces share a family, one stroke or two, and no mark
+ * becomes another when it is turned.
+ */
+export const CUTS = {
+  D: [], U: "dot",
+  F: [[0, -0.23, 0, 0.23]], B: [[-0.12, -0.23, -0.12, 0.23], [0.12, -0.23, 0.12, 0.23]],
+  L: [[-0.22, -0.22, 0.22, 0.22]], R: [[-0.22, -0.22, 0.22, 0.22], [-0.22, 0.22, 0.22, -0.22]],
+};
+
+const MUTED = 0.56;
+/** A kept piece's sticker: its colour moved most of the way to the scheme's --mute. */
+export const mutedColour = (hex, mute) => blend(hex, mute, MUTED);
+/** The mark on a muted sticker: a little softer in light, where the sticker is pale. */
+export const mutedMark = (muted, light) => (light ? blend(BODY, muted, 0.25) : BODY);
 
 /**
- * A kept piece's sticker: its colour half drained (toward the grey of the same
- * brightness, so it keeps its contrast with the plastic) and 8% toward the sheet, so it
- * sits back in every theme. tests/themes.test.js checks it in all of them.
+ * A sticker's colour and its mark's ([fill, mark], mark null for a grey one). home: the
+ * sticker's home face; role: its piece's (lib/roles.js); up: the face whose colour a
+ * top-only piece is judged by; full: every sticker in its own colour.
  */
-export const keptColour = (hex, sheet) => mix(desaturate(hex, 0.5), sheet, 0.08);
-// An ignored sticker is the theme's own --ink-4, flat (pal.ink4): it is the one grey
-// that is far enough from white and from the body in all 15 themes.
-
-const caches = new Map();
-let probeEl = null;
-
-// "rgb(1 2 3)", "rgba(1, 2, 3, .5)" or "color(srgb .1 .2 .3)" → [r, g, b] in 0–1.
-function parse(text) {
-  const n = (text.match(/-?[\d.]+(e-?\d+)?%?/g) || []).map((v) => (v.endsWith("%") ? parseFloat(v) / 100 : parseFloat(v)));
-  if (/^color\(/.test(text)) return n.slice(0, 3);
-  return n.slice(0, 3).map((v) => v / 255);
+export function stickerPaint(pal, home, role, up, full) {
+  if (full || role === "focus" || role === "centre" || (role === "top-only" && home === up)) return [STICKERS[home], BODY];
+  if (role !== "kept") return [pal.blank, null];
+  const muted = mutedColour(STICKERS[home], pal.mute);
+  return [muted, mutedMark(muted, pal.light)];
 }
-const css = (c, a = 1) => `rgb(${Math.round(c[0] * 255)} ${Math.round(c[1] * 255)} ${Math.round(c[2] * 255)} / ${a})`;
 
-/**
- * The colours to draw with. theme is "current" (what the page shows) or the name of a
- * theme, whose colours are read from a hidden element carrying that data-theme: the
- * master defines every theme on such elements too, so a picture can be saved in the
- * dark or the light sheet whatever the page is in.
- */
-export function palette(theme = "current") {
-  if (caches.has(theme)) return caches.get(theme);
-  if (!probeEl) { probeEl = document.createElement("i"); probeEl.hidden = true; document.body.append(probeEl); }
-  if (theme === "current") { probeEl.removeAttribute("data-theme"); probeEl.removeAttribute("data-scheme"); }
-  else { probeEl.setAttribute("data-theme", theme); probeEl.setAttribute("data-scheme", theme === "light" ? "light" : "dark"); }
-  const root = getComputedStyle(document.documentElement), rgb = {};
-  for (const [role, token] of Object.entries(ROLES)) {
-    probeEl.style.setProperty("color", `var(${token})`);
-    rgb[role] = parse(getComputedStyle(probeEl).color);
-  }
-  const scheme = theme === "current" ? root.colorScheme : getComputedStyle(probeEl).colorScheme;
-  const p = { rgb, theme, light: /light/.test(scheme) && !/dark/.test(scheme) };
-  for (const role of Object.keys(ROLES)) p[role] = css(rgb[role]);
-  p.alpha = (role, a) => css(rgb[role], a);
-  // sticker colours for kept pieces on this sheet, and the flat grey of ignored ones
-  const sheet = toHex(rgb.sheet);
-  p.kept = Object.fromEntries(Object.entries(STICKERS).map(([face, hex]) => [face, keptColour(hex, sheet)]));
-  p.ignored = p.ink4;
-  p.mono = root.getPropertyValue("--font-mono").trim() || "monospace";
-  p.text = root.getPropertyValue("--font-text").trim() || "sans-serif";
-  caches.set(theme, p);
+const TOKENS = ["stage", "band", "ink", "ink2", "line", "blank", "mute", "tint", "paper", "rim"];
+const made = new Map();
+/** The colours to draw with, for "light" or "dark" (default: what the page shows). */
+export function palette(scheme = document.documentElement.dataset.theme) {
+  if (made.has(scheme)) return made.get(scheme);
+  const probe = document.createElement("i");
+  probe.hidden = true;
+  probe.dataset.theme = scheme;
+  document.body.append(probe);
+  const css = getComputedStyle(probe), p = { scheme, light: scheme === "light" };
+  for (const t of TOKENS) p[t] = css.getPropertyValue("--" + t).trim();
+  if (p.rim === "none") p.rim = null;
+  p.font = css.getPropertyValue("--f").trim();
+  probe.remove();
+  made.set(scheme, p);
   return p;
-}
-
-/** Calls fn after the theme (or the visitor's accent or corners) changes. */
-export function onThemeChange(fn) {
-  let queued = false;
-  const go = () => {
-    if (queued) return;
-    queued = true;
-    requestAnimationFrame(() => { queued = false; caches.clear(); fn(); });
-  };
-  new MutationObserver(go).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-scheme", "style"] });
-  // a stylesheet that arrives late (the offline copy of the design) changes the colours too
-  addEventListener("load", go);
-  document.fonts?.ready.then(go);
 }

@@ -1,346 +1,322 @@
-// The shell: one shared state, the docking workspace, the View options and what is
-// remembered between visits. Each view is a module { id, title, mount }.
-import { createStore, ALL } from "./store.js";
-import { createDock, stack, row, col } from "./dock.js";
-import { h, storage, rovingRadios } from "./ui.js";
-import { onThemeChange } from "./palette.js";
-import { HOLDINGS, ROLE_SETS } from "./lib/roles.js";
-import { trace } from "./lib/trace.js";
-import { parse, format, NotationError } from "./lib/notation.js";
-import { DEFAULT_CAMERA } from "./lib/scene.js";
-import cube from "./views/cube.js";
-import net from "./views/net.js";
-import ll from "./views/ll.js";
-import { ROLE_NAMES } from "./views/stickers.js";
+// The page: one state, what can be done to it, and render(), which puts it on the page.
+// The cube and the sentence follow from the state alone (moment.js, caption.js), so nothing
+// here decides what to draw.
+import { button, fill, h, icon, oneStop } from "./ui.js";
+import { HOLDINGS, ROLE_NAMES, ROLE_SETS } from "./lib/roles.js";
+import { posIndex } from "./lib/rot.js";
+import { kindOf } from "./lib/cube.js";
+import { moveText } from "./lib/moves.js";
+import { nextCase, resolve, turnOverBetween, validSel } from "./lib/lesson.js";
+import { caseRun, makeRun } from "./lib/run.js";
+import { askAbout, judge, units } from "./lib/predict.js";
+import { wrongKind } from "./lib/say.js";
+import { VIEW_FOR, asking, asks, byHand, finished } from "./moment.js";
+import { caption, captionNodes } from "./caption.js";
 import { createPlayer } from "./player.js";
-import { mountTransport, isSpeed } from "./transport.js";
-import { mountKeys } from "./keys.js";
-import { mountTimeline } from "./views/timeline.js";
-import { mountPrimer } from "./primer.js";
-import { mountLearn } from "./learn.js";
-import { mountPredict } from "./predict.js";
-import { mountLedger } from "./ledger.js";
-import { scramble, cryptoRandom } from "./lib/scramble.js";
-import { METHODS } from "./lib/content/index.js";
-import { validSel } from "./lib/lesson.js";
-import { TYPING_DEBOUNCE } from "./timing.js";
-import { createExporter } from "./export/dialog.js";
+import { mountStage } from "./stage.js";
+import { mountStrip } from "./filmstrip.js";
+import { mountEntry } from "./entry.js";
+import { mountPicker } from "./picker.js";
+import { mountSheets } from "./sheets.js";
+import { twistTable } from "./views/twists.js";
+import { readOptions, readPlace, saveOptions, savePlace } from "./prefs.js";
 
-const VIEWS = [cube, net, ll];
-const OPTIONS_KEY = "cubetrace.options", LAYOUT_KEY = "cubetrace.layout", SEEN_KEY = "cubetrace.primerSeen", SEL_KEY = "cubetrace.sel", VERSION = 1;
-const DEFAULT_LAYOUT = () => row([0.55, 0.45], stack("cube"), col([0.6, 0.4], stack("net"), stack("ll")));
+const $ = (id) => document.getElementById(id);
+const app = $("app");
+const RUNGS = ["Watch", "With a hint", "From memory", "On your cube"];
+const TO_RUNG = ["", "Now with a hint", "Now from memory", "Now on your cube"];
+const WHITE_GREEN_RED = posIndex([1, 1, 1]); // the piece followed first in your own moves
 
-// ── what is remembered: the options, validated ──
-function restoreOptions() {
-  const o = storage.get(OPTIONS_KEY), ok = o && o.v === VERSION && typeof o === "object";
-  const flag = (v, d) => (ok && typeof v === "boolean" ? v : d);
-  return {
-    letters: flag(o?.letters, false), mirrors: flag(o?.mirrors, true), spring: flag(o?.spring, true), speed: ok && isSpeed(o?.speed) ? o.speed : 1,
-    roleSet: ok && typeof o.roleSet === "string" && Object.hasOwn(ROLE_SETS, o.roleSet) ? o.roleSet : "all", full: flag(o?.full, false), netChange: flag(o?.netChange, false),
-  };
-}
+const place = readPlace();
+/** Everything the page shows follows from this. */
+const s = {
+  mode: "learn", opts: readOptions(),
+  sel: validSel(place.sel), mirrored: false, lesson: null, // lesson: resolve()'s answer, with its recognition
+  run: null, rung: 0, pos: 0, anim: null, playing: false,  // the run, and where the cube is in it (player.js)
+  follow: null, hover: null, meet: false,                  // a piece, a place, and whether the pieces two halves share are outlined
+  q: null,       // the question: { phase: ask | turn | right | wrong | shown, from, to, piece, guess, note, hint }
+  said: [], answered: false, done: [false, false, false, false],
+  view: "cube", error: null,
+};
 
-const opts = restoreOptions();
-// Learn borrows opts.roleSet for the step it shows; what is saved is the Explore chooser's.
-let exploreRoleSet = opts.roleSet;
-const start = HOLDINGS[ROLE_SETS[opts.roleSet].holding];
-const store = createStore({
-  moves: "", start, trace: trace(start, []), state: start, shown: { state: start, turn: null }, guide: null, busy: false,
-  mode: "learn", predict: null, // predict: the question being asked (js/predict.js)
-  hover: null, track: null, meet: null, // meet: pieces both halves of a commutator move (or null)
-  // a piece (cubie id) brushed by the pointer or keys, and one being followed
-  play: { index: 0, t: 0, playing: false, speed: opts.speed }, seq: { n: 0, chunks: [] },
-  error: null, camera: { ...DEFAULT_CAMERA }, opts,
+// ── layout: what fits, from the app's own box ──
+const layout = () => {
+  const w = app.clientWidth, height = app.clientHeight, phone = w < 700, thumb = phone || height <= 620;
+  const beside = besideNow(), side = s.view === "cube" ? (beside === "none" ? null : beside) : "cube";
+  const shown = side && !(thumb && (s.error || (asks(s) && s.q && s.view === "cube"))) ? side : null;
+  return { w, h: height, phone, thumb, beside: shown, out: s.view === "cube" && (s.opts.hidden || (asks(s) && !!s.q && (thumb || shown !== "net"))) ? 1 : 0 };
+};
+/** The view that goes with the cube: the step's own unless Options says another. */
+const ownBeside = () => (s.mode === "learn" && VIEW_FOR[s.sel.step]) || "net";
+const besideNow = () => (s.opts.beside === "auto" ? ownBeside() : s.opts.beside);
+
+// ── rendering ──
+const changed = () => render();
+const player = createPlayer(s, { changed, draw: () => stage.draw() });
+const stage = mountStage({ main: $("stageCanvas"), side: $("sideCanvas"), aim: $("aim") }, s, layout, {
+  answer, follow, turn: (text) => entry.add(text),
 });
-const { state } = store;
-const player = createPlayer(store);
-// What the visitor's own controls drive: in Predict the questions decide when the cube turns.
-const userPlayer = Object.create(player);
-for (const k of ["play", "toggle", "playChunk", "step", "seek", "prevStop", "nextStop"]) userPlayer[k] = (...a) => (state.mode === "predict" ? undefined : player[k](...a));
-const saveOptions = () => storage.set(OPTIONS_KEY, { v: VERSION, ...state.opts, roleSet: exploreRoleSet });
+const strip = mountStrip({ strip: $("strip"), film: $("film"), opens: $("opens"), canvas: $("stripCanvas"), chunks: $("chunks"), frames: $("frames") }, s, { frame: goTo, chunk: playChunk });
+const attr = (el, name, on) => el.toggleAttribute(name, !!on);
 
-// ── the workspace ──
-const host = document.getElementById("dock");
-const made = {};
-const dock = createDock(host, {
-  titles: Object.fromEntries(VIEWS.map((v) => [v.id, v.title])),
-  elFor(id) {
-    if (!made[id]) {
-      const el = h("div", { class: "view", "data-view": id });
-      made[id] = { el, view: VIEWS.find((v) => v.id === id).mount(el, store, { turn: turnByKey, answer: (pos, from) => predict.answer(pos, from) }) };
-      if (id === "cube") mountKeys(el, { turn: turnByKey, player: userPlayer });
-    }
-    return made[id].el;
-  },
-  // a view that was off screen missed every change: tell it all of them
-  onShow: (id) => requestAnimationFrame(() => { made[id]?.view.update?.(state, ALL); relabel(); }),
-  onChange: () => storage.set(LAYOUT_KEY, { v: VERSION, tree: dock.get() }),
-});
-const saved = storage.get(LAYOUT_KEY);
-if (!(saved?.v === VERSION && saved.tree && dock.set(saved.tree))) dock.set(DEFAULT_LAYOUT());
-const narrow = matchMedia("(max-width: 759px)");
-const setNarrow = () => dock.setStacked(narrow.matches);
-narrow.addEventListener("change", setNarrow);
-setNarrow();
+function render() {
+  const at = layout(), explore = s.mode === "explore", { w, h: height, phone, thumb } = at;
+  if (!w || !height) return;
+  if (finished(s) && !s.q) s.done[s.rung] = true;
+  app.dataset.mode = s.mode;
+  attr(app, "data-bad", s.error);
+  attr(app, "data-thumb", thumb);
 
-// ── the moves box ──
-const box = document.getElementById("moves"), errBox = document.getElementById("movesError");
-const errText = document.getElementById("errorText"), errWhere = document.getElementById("errorWhere");
+  $("caseStep").textContent = explore ? "" : s.lesson.step.name;
+  $("caseShort").textContent = explore ? "Your own moves" : s.lesson.name;
+  $("stepName").textContent = explore ? "" : s.lesson.step.name;
+  $("caseName").textContent = explore ? "" : s.lesson.name;
+  for (const b of document.querySelectorAll('[data-do="explore"]')) b.textContent = explore ? "Back to the case" : "Your own moves";
 
-// The line the error is on, cut to what fits, with a caret under the character.
-function where(text, at) {
-  const start = text.lastIndexOf("\n", at - 1) + 1, end = text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at);
-  const from = Math.max(start, at - 24), to = Math.min(end, at + 24);
-  return `${from > start ? "…" : ""}${text.slice(from, to)}${to < end ? "…" : ""}\n${" ".repeat(at - from + (from > start ? 1 : 0))}^`;
-}
-let typing = 0;
-// Reads the box. Good moves go to the player (typing shows the end state, paused; a
-// key press turns the new move); bad ones are reported and the last good state stays.
-function readMoves(then = "set") {
-  const text = box.value;
-  store.set("moves", text);
-  try {
-    const moves = parse(text).moves;
-    store.set("error", null);
-    if (then === "append") player.append(moves); else player.setMoves(moves);
-  } catch (e) {
-    if (!(e instanceof NotationError)) throw e;
-    store.set("error", { message: e.message, where: where(text, Math.min(e.at, text.length)) });
+  fill($("road"), [s.rung, s.done].join(), () => RUNGS.map((name, i) => button({ "data-k": i, "aria-current": i === s.rung && "step", tabindex: i === s.rung ? "0" : "-1", on: { click: () => openRung(i) } },
+    name, s.done[i] && [icon("tick"), h("span", { class: "sr", text: ", done" })])));
+
+  const c = caption(s, phone || thumb), cap = $("cap");
+  attr(cap, "data-ask", c.ask);
+  attr(cap, "data-start", c.start);
+  attr(cap, "data-long", c.big?.length > 4);
+  $("big").textContent = c.big || "";
+  fill($("what"), JSON.stringify({ ...c, why: 0 }), () => captionNodes(c, () => sheets.open("follow")));
+  $("why").textContent = c.why || "";
+  const list = bar();
+  fill($("go"), list.map((b) => [b.k, b.text, b.off]).join("|"), () => list.map(barButton));
+
+  $("btnOver").hidden = explore || !s.lesson.step.turnOver || s.rung !== 0 || s.view !== "cube" || !!s.pos || !!s.anim;
+  for (const b of document.querySelectorAll('[data-do="change"]')) {
+    b.setAttribute("aria-pressed", String(s.opts.netChange));
+    b.hidden = b.closest("#stage") ? s.view !== "top" : at.beside !== "top" || thumb;
   }
+  $("side").hidden = !at.beside;
+  attr(app, "data-alone", !at.beside);
+  const other = at.beside ?? "net", names = { cube: "cube", net: "net", top: "view from above", twists: "twists" };
+  $("btnSwap").title = `Swap the ${names[s.view]} and the ${names[other]}`;
+  $("btnSwap").setAttribute("aria-label", $("btnSwap").title);
+  // the twist ledger is a table, so it takes the canvas's place wherever it is read
+  const state = s.run.states[s.anim?.t > 0.5 ? s.anim.i + 1 : s.anim ? s.anim.i : s.pos], onStage = s.view === "twists", table = onStage || (at.beside === "twists" && !thumb);
+  for (const [canvas, here] of [[$("stageCanvas"), onStage], [$("sideCanvas"), table && !onStage]]) {
+    canvas.hidden = here;
+    const old = canvas.parentElement.querySelector(".twists");
+    if (!here) { old?.remove(); continue; }
+    const next = twistTable(state, s.run.holding);
+    if (old?.textContent !== next.textContent) { if (old) old.replaceWith(next); else canvas.after(next); }
+  }
+
+  attr(app, "data-tiny", !strip.render(w, height));
+  stage.render();
+  sheets.render();
+  draw();
 }
-box.addEventListener("input", () => { clearTimeout(typing); typing = setTimeout(readMoves, TYPING_DEBOUNCE); });
-// A key turn, or a drag across the cube, writes the move on the end of the box (on a new line after a comment, which would swallow it).
-function turnByKey(text) {
-  if (mode !== "explore") return; // a lesson's moves aren't the visitor's to change
-  clearTimeout(typing);
-  const v = box.value, last = v.slice(v.lastIndexOf("\n") + 1);
-  box.value = v + (last.includes("//") ? "\n" : v && !/\s$/.test(v) ? " " : "") + text;
-  readMoves("append");
+function draw() { stage.draw(); strip.draw(); }
+
+/** The buttons for this moment: [{ k, text, main, icon, off, go }]. */
+function bar() {
+  const { run, q } = s, explore = s.mode === "explore", back = { k: "back", icon: "back", text: "Back", off: !s.pos && !s.anim, go: () => player.step(-1) };
+  if (explore && !run.n && !s.error) return [];
+  if (q) {
+    if (q.phase === "wrong" || q.phase === "shown") return [{ k: "on", text: "Go on", go: onward }, { k: "retry", text: q.phase === "wrong" ? "Try it again" : "Now you say it", main: true, go: retry }];
+    if (q.phase === "right") return [{ k: "retry", text: "Ask again", go: retry }, { k: "on", text: nextUnit() ? "Next" : "Finish", main: true, go: onward }];
+    return [!q.hint && q.to - q.from === 1 && { k: "hint", text: "Show the arrow", go: () => { if (asking(s)) { q.hint = true; render(); } } }, { k: "show", text: "Show me", go: show }].filter(Boolean);
+  }
+  if (finished(s)) {
+    const again = { k: "again", text: s.rung ? "Once more" : "Watch again", go: () => (s.rung ? openRung(s.rung) : player.jump(0)) };
+    if (s.rung < 3) return [again, { k: "rung", text: TO_RUNG[s.rung + 1], main: true, go: () => openRung(s.rung + 1) }];
+    const to = nextCase(s.sel);
+    return [again, to ? { k: "case", text: `Next: ${resolve(to).name}`, main: true, go: () => openCase(to) } : { k: "case", text: "Find your case", main: true, go: () => picker.open() }];
+  }
+  if (byHand(s)) return [back, { k: "next", text: "Check", main: true, go: () => player.step(1) }];
+  const coming = run.moves[s.anim ? s.anim.i + (s.anim.dir > 0 ? 1 : 0) : s.pos], stuck = !!s.error;
+  if (!coming && !s.anim && !stuck) return [back, { k: "next", text: "Watch again", main: true, go: () => player.jump(0) }];
+  return [
+    { ...back, off: back.off || stuck },
+    { k: "play", icon: s.playing ? "pause" : "play", text: s.playing ? "Pause" : "Play to the end of this chunk", off: stuck, go: toggle },
+    { k: "next", text: "Next", letter: coming && moveText(coming), main: true, off: stuck || !coming, go: () => player.step(1) },
+  ];
 }
-function drawError(err) {
-  errBox.hidden = !err;
-  errText.textContent = err ? err.message : "";
-  errWhere.textContent = err ? err.where : "";
-  box.setAttribute("aria-invalid", String(!!err));
-  host.toggleAttribute("data-stale", !!err);
+const barButton = (b) => button({ class: b.icon ? "icon" : b.main ? "main next" : null, id: b.main ? "next" : null, "data-k": b.k, "data-main": b.main, disabled: !!b.off, "aria-label": b.icon ? b.text : null, title: b.icon ? b.text : null, on: { click: b.go } },
+  b.icon ? icon(b.icon) : b.text, b.letter && [" ", h("span", { class: "letter", text: b.letter })]);
+
+// ── moving through the run ──
+const chunkFrom = (i) => s.run.chunks.find((c) => i >= c.start && i < c.end);
+function toggle() {
+  if (asks(s) || byHand(s) || s.error || !s.run.n) return;
+  if (s.playing) { player.pause(); return; }
+  const at = s.anim ? s.anim.i + (s.anim.dir > 0 ? 1 : 0) : s.pos, from = at >= s.run.n ? 0 : at;
+  if (from !== at) player.jump(from);
+  player.play(chunkFrom(from).end);
+}
+function playChunk(k) {
+  const c = s.run.chunks[k];
+  player.land();
+  s.pos = c.start;
+  player.play(c.end);
+}
+function step(dir) {
+  if (s.error || (asks(s) && s.q)) return;
+  if (dir > 0 && finished(s)) return;
+  player.step(dir);
+}
+function goTo(i) {
+  if (asks(s)) { const u = unitOf(i); if (u) ask(u); else if (!i) ask(); return; }
+  if (i === s.pos + 1 && !s.anim) player.step(1); else player.jump(i);
 }
 
-// ── what to show: the role set, and so the cube the moves start from ──
-const roleSel = document.getElementById("roleSet");
+// ── the questions ──
+const unitList = () => units(s.run.chunks, s.run.n, s.opts.ask);
+const unitOf = (i) => unitList().find(([a, b]) => i > a && i <= b);
+/** The next question: the first after this one that hasn't been answered right. */
+const nextUnit = (from = s.q?.to ?? 0) => unitList().find(([a, b]) => a >= from && s.said[b] !== "right" && askAbout(s.run, s.follow, a, b) != null);
+function ask(u = nextUnit(0)) {
+  if (!u) { end(); return; }
+  const [from, to] = u;
+  player.land();
+  s.hover = null;
+  s.pos = from;
+  s.q = { phase: "ask", from, to, piece: askAbout(s.run, s.follow, from, to), guess: null, note: "", hint: s.rung === 1 };
+  render();
+}
+function end() {
+  s.q = null;
+  s.hover = null;
+  player.jump(s.run.n);
+}
+const onward = () => { const u = nextUnit(); if (u) ask(u); else end(); };
+const retry = () => ask([s.q.from, s.q.to]);
+function reveal(outcome, said) {
+  const { q } = s;
+  q.phase = "turn";
+  s.hover = null;
+  player.run(q.to, () => { q.phase = outcome; s.said[q.to] = said; render(); });
+}
+function answer(pos) {
+  const { q } = s;
+  if (!asking(s)) return;
+  if (kindOf(pos) !== kindOf(q.piece)) { q.note = wrongKind(q.piece); render(); return; }
+  const { right } = judge(s.run.states[q.to], q.piece, pos);
+  Object.assign(q, { guess: pos, note: "" });
+  s.answered = true;
+  reveal(right ? "right" : "wrong", right ? "right" : "wrong");
+}
+const show = () => { if (asking(s)) reveal("shown", "wrong"); };
+
+// ── what is open ──
+function openRung(i) {
+  player.land();
+  Object.assign(s, { rung: i, pos: 0, q: null, said: [], hover: null, view: "cube", meet: false });
+  if (asks(s)) ask(); else render();
+}
+/** A case, from the picker or a link. Coming from white up to yellow up, the cube is turned over. */
+function openCase(sel, { rung = 0, first = false } = {}) {
+  const was = s.sel, over = !first && turnOverBetween(was, validSel(sel));
+  s.sel = validSel(sel);
+  s.mirrored = false;
+  s.done = [false, false, false, false];
+  load(rung);
+  if (over) stage.turnOver();
+}
+function load(rung) {
+  player.land();
+  entry.leave();
+  s.mode = "learn";
+  s.error = null;
+  s.lesson = resolve(s.sel, s.mirrored);
+  s.run = caseRun(s.lesson);
+  s.follow = s.run.follow;
+  savePlace(s.mode, s.sel);
+  openRung(rung);
+}
+function mirror() {
+  const m = s.lesson.mirror;
+  if (!m) return;
+  if (m.kind === "case") { openCase({ ...s.sel, case: m.to }, { rung: s.rung }); return; }
+  s.mirrored = !s.mirrored;
+  load(s.rung);
+}
+function follow(id) {
+  s.follow = id;
+  render();
+}
+
+// ── your own moves ──
+let typed = []; // the last moves that could be read
+function runOwn() {
+  const set = s.opts.roleSet;
+  s.run = makeRun({ start: HOLDINGS[ROLE_SETS[set].holding], moves: typed, roleSet: set });
+}
+const entry = mountEntry({ box: $("moves"), under: $("under"), error: $("movesError"), scramble: $("btnScramble"), reset: $("btnReset"), putBack: $("btnPutBack") }, {
+  onMoves(moves, added) {
+    player.land();
+    const grew = added && moves.length === typed.length + 1;
+    typed = moves;
+    s.error = null;
+    runOwn();
+    s.pos = grew ? moves.length - 1 : moves.length;
+    if (grew) player.step(1); else render();
+  },
+  onError(e) { player.land(); s.error = e; render(); },
+});
+function explore() {
+  player.land();
+  Object.assign(s, { mode: "explore", rung: 0, q: null, said: [], hover: null, view: "cube", meet: false, follow: WHITE_GREEN_RED });
+  runOwn();
+  s.pos = typed.length;
+  savePlace(s.mode, s.sel);
+  entry.read();
+}
+
+// ── options ──
+function setOption(key, value) {
+  s.opts[key] = value;
+  saveOptions(s.opts);
+  if (key === "roleSet" && s.mode === "explore") { player.land(); const at = s.pos; runOwn(); s.pos = at; }
+  if (key === "ask" && asks(s) && s.q) { ask(unitOf(s.q.from + 1)); return; }
+  render();
+}
+const api = {
+  s, layout, render, setOption, mirror, follow, openCase, openRung, ownBeside, besideNow, stage, strip,
+  setView(v) { s.view = v; s.hover = null; render(); },
+  setMeet(on) { s.meet = on; render(); },
+  toggleExplore() { if (s.mode === "explore") load(s.rung); else explore(); },
+};
+const picker = mountPicker($("picker"), api), sheets = mountSheets($("sheet"), api, picker);
+api.picker = picker;
+
+// ── the fixed buttons ──
+for (const el of document.querySelectorAll("[data-icon]")) el.append(icon(el.dataset.icon));
+$("btnCase").append(icon("down"));
+$("btnCase").addEventListener("click", () => picker.open());
+$("btnSwap").append(icon("swap"), h("span", { text: "Swap" }));
+$("btnSwap").addEventListener("click", () => { const b = besideNow(); api.setView(s.view !== "cube" ? "cube" : b === "none" ? "net" : b); });
+$("btnOver").addEventListener("click", () => stage.turnOver());
+$("switchTop").append(sheets.schemeSwitch());
+$("skip").addEventListener("click", (e) => { e.preventDefault(); ($("go").querySelector("[data-main]:not(:disabled)") || $("go").querySelector("button:not(:disabled)") || $("moves")).focus(); });
+for (const b of document.querySelectorAll("[data-sheet]")) b.addEventListener("click", () => sheets.open(b.dataset.sheet));
+for (const b of document.querySelectorAll('[data-do="explore"]')) b.addEventListener("click", () => api.toggleExplore());
+for (const b of document.querySelectorAll('[data-do="change"]')) b.addEventListener("click", () => setOption("netChange", !s.opts.netChange));
+oneStop($("road"));
+const roleSel = $("roleSet");
 for (const [id, name] of Object.entries(ROLE_NAMES)) roleSel.append(h("option", { value: id, text: name }));
-roleSel.value = state.opts.roleSet;
-roleSel.addEventListener("change", () => {
-  exploreRoleSet = roleSel.value;
-  store.set("opts", { ...state.opts, roleSet: roleSel.value });
-  player.setStart(HOLDINGS[ROLE_SETS[roleSel.value].holding]);
+roleSel.value = s.opts.roleSet;
+roleSel.addEventListener("change", () => setOption("roleSet", roleSel.value));
+
+// Space plays and the left and right arrows step, from anywhere that isn't a control.
+document.addEventListener("keydown", (e) => {
+  if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || document.querySelector("dialog[open]")) return;
+  const el = e.target, control = el.closest?.("button, select, textarea, input, a, summary");
+  if (el.closest?.("select, textarea, input") || (control && e.key === " ")) return;
+  if (e.key === " ") toggle();
+  else if (e.key === "ArrowLeft") step(-1);
+  else if (e.key === "ArrowRight") step(1);
+  else return;
+  e.preventDefault();
 });
+window.Scheme.onChange(() => { sheets.render(); picker.draw(); draw(); });
+new ResizeObserver(() => render()).observe(app);
+// the letters on the canvases are in the page's own font: draw again once it is here
+Promise.all([500, 700].map((w) => document.fonts.load(`${w} 16px "Zen Maru Gothic"`))).then(() => { strip.stale(); draw(); }, () => {});
 
-// ── the View menu ──
-const pop = document.getElementById("viewPop"), btnView = document.getElementById("btnView");
-const checks = { letters: document.getElementById("optLetters"), mirrors: document.getElementById("optMirrors"), spring: document.getElementById("optSpring") };
-for (const [key, input] of Object.entries(checks)) {
-  input.checked = state.opts[key];
-  input.addEventListener("change", () => {
-    store.set("opts", { ...state.opts, [key]: input.checked });
-  });
-}
-pop.addEventListener("toggle", (e) => {
-  const open = e.newState === "open";
-  btnView.setAttribute("aria-expanded", String(open));
-  if (!open) return;
-  const r = btnView.getBoundingClientRect();
-  pop.style.setProperty("top", r.bottom + 4 + "px");
-  pop.style.setProperty("left", Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8)) + "px");
-  checks.letters.focus();
-});
-document.getElementById("btnReset").addEventListener("click", () => { storage.remove(LAYOUT_KEY); dock.set(DEFAULT_LAYOUT()); pop.hidePopover(); });
-
-for (const g of document.querySelectorAll("[role=radiogroup]")) rovingRadios(g);
-
-// ── the transport strip, the keys and the two dialogs ──
-const transport = mountTransport(document.getElementById("strip"), store, userPlayer, {
-  onSpeed(v) { player.setSpeed(v); store.set("opts", { ...state.opts, speed: v }); },
-  onFull() { store.set("opts", { ...state.opts, full: !state.opts.full }); },
-});
-const callout = document.getElementById("primerCallout");
-const seen = () => { storage.set(SEEN_KEY, true); callout.hidden = true; };
-callout.hidden = !!storage.get(SEEN_KEY);
-const primer = mountPrimer(document.getElementById("primer"), store, { onOpen: seen });
-document.getElementById("btnNotation").addEventListener("click", primer.open);
-document.getElementById("btnPrimerOpen").addEventListener("click", primer.open);
-document.getElementById("btnPrimerDismiss").addEventListener("click", seen);
-const keysDialog = document.getElementById("keysDialog");
-document.getElementById("btnKeys").addEventListener("click", () => keysDialog.showModal());
-// a click on the backdrop (the dialog element itself) or the × closes a dialog
-for (const d of document.querySelectorAll("dialog.sd-dialog")) {
-  d.querySelector(".sd-x").addEventListener("click", () => d.close());
-  d.addEventListener("click", (e) => { if (e.target === d) d.close(); });
-}
-transport.update(state);
-const timeline = mountTimeline(document.getElementById("timeline"), store, userPlayer);
-
-// ── Learn and Explore ──
-const sel0 = storage.get(SEL_KEY);
-const saved0 = sel0?.v === VERSION ? sel0 : null;
-let mode = ["explore", "predict"].includes(saved0?.mode) ? saved0.mode : "learn";
-const appEl = document.getElementById("app"), sideEl = document.getElementById("side"), explorePanel = document.getElementById("explorePanel"), learnPanel = document.getElementById("learnPanel");
-const modeSeg = document.getElementById("modeSeg"), methodBox = document.getElementById("methodBox"), methodSel = document.getElementById("method");
-const mirrorSeg = document.getElementById("mirrorSeg"), tlEl = document.getElementById("timeline"), tlDock = document.getElementById("tlDock");
-const saveSel = (sel) => storage.set(SEL_KEY, { v: VERSION, mode, ...sel });
-for (const m of METHODS) methodSel.append(h("option", { value: m.id, text: m.name }));
-
-// ── the drawer (below 760 px the side panel is opened from the Menu button) ──
-const btnMenu = document.getElementById("btnMenu"), scrim = document.getElementById("scrim");
-const behind = ["stage", "strip"].map((id) => document.getElementById(id)).concat(document.querySelector(".bar"));
-function setDrawer(open) {
-  open = open && narrow.matches;
-  sideEl.toggleAttribute("data-open", open);
-  scrim.hidden = !open;
-  btnMenu.setAttribute("aria-expanded", String(open));
-  for (const el of behind) el.inert = open;
-  if (open) document.getElementById("btnDrawerX").focus();
-  else if (sideEl.contains(document.activeElement) || document.activeElement === document.body) btnMenu.focus({ preventScroll: true });
-}
-btnMenu.addEventListener("click", () => setDrawer(!sideEl.hasAttribute("data-open")));
-document.getElementById("btnDrawerX").addEventListener("click", () => setDrawer(false));
-scrim.addEventListener("click", () => setDrawer(false));
-document.addEventListener("keydown", (e) => { if (e.key === "Escape" && sideEl.hasAttribute("data-open") && !document.querySelector("dialog[open], :popover-open")) { setDrawer(false); e.preventDefault(); } });
-
-// the timeline sits in the panel (under the moves, or in the case's detail); on a phone, under the cube
-function placeTimeline() {
-  const home = narrow.matches ? tlDock : mode !== "explore" ? learn.timelineSlot : document.getElementById("tlExplore");
-  if (tlEl.parentElement !== home) home.append(tlEl);
-  placeLedger();
-}
-const learn = mountLearn({
-  root: learnPanel, side: sideEl, mirrorBtn: document.getElementById("btnMirror"), store, player, initial: saved0,
-  onSelect(sel) { methodSel.value = sel.method; saveSel(sel); },
-  onPick() { setDrawer(false); },
-});
-// ── the twist ledger: in the lesson for step 7, and on demand in Explore ──
-const ledger = mountLedger(), btnLedger = document.getElementById("btnLedger");
-function placeLedger() {
-  const home = narrow.matches ? tlDock : mode !== "explore" ? learnPanel : explorePanel;
-  if (ledger.el.parentElement !== home) { if (home === learnPanel) learn.detailEl.after(ledger.el); else home.append(ledger.el); }
-}
-function updateLedger(s) {
-  const sel = learn.selection, want = mode === "explore" ? btnLedger.getAttribute("aria-pressed") === "true" : sel.method === "beginner" && sel.step === "yellow-twist";
-  ledger.el.hidden = !want;
-  if (want) ledger.update(s.state, HOLDINGS[ROLE_SETS[s.opts.roleSet].holding]);
-}
-btnLedger.addEventListener("click", () => { btnLedger.setAttribute("aria-pressed", String(btnLedger.getAttribute("aria-pressed") !== "true")); updateLedger(state); });
-
-// ── Save image: the title block is the case and its algorithm, or the moves typed in Explore ──
-const exporter = createExporter({ store, title: () => ({ name: mode === "explore" ? "" : learn.caseName, alg: format(state.seq.moves) }) });
-document.getElementById("btnImage").addEventListener("click", () => exporter.open());
-
-// ── Predict: the questions, in the transport strip ──
-const pbar = document.getElementById("pbar"), pQuestion = document.getElementById("pQuestion");
-const predict = mountPredict({
-  store, player, learn,
-  bar: {
-    el: pbar, prompt: pQuestion, next: document.getElementById("pNext"), streakEl: document.getElementById("pStreak"), bySeg: document.getElementById("pBy"),
-    verdict(right) { if (right == null) pQuestion.removeAttribute("data-verdict"); else pQuestion.dataset.verdict = right ? "right" : "wrong"; },
-  },
-});
-
-// ── Explore's own buttons ──
-// Scramble and Reset replace what is in the box. Moves the visitor wrote can be put back;
-// a scramble nobody has added to isn't worth keeping.
-const putBack = document.getElementById("btnPutBack");
-let written = "", rolled = "";
-function replaceMoves(text) {
-  clearTimeout(typing);
-  if (box.value.trim() && box.value !== rolled) written = box.value;
-  box.value = text;
-  putBack.hidden = !written;
-  readMoves();
-}
-document.getElementById("btnScramble").addEventListener("click", () => {
-  const next = scramble(cryptoRandom);
-  replaceMoves(next); // compares the box with the last scramble, so that is noted afterwards
-  rolled = next;
-});
-document.getElementById("btnClearMoves").addEventListener("click", () => replaceMoves(""));
-putBack.addEventListener("click", () => {
-  const was = written;
-  written = "";
-  clearTimeout(typing);
-  box.value = was;
-  readMoves();
-  putBack.hidden = true;
-  box.focus();
-});
-
-let learningOn = false; // is the lesson panel the one in use (Learn or Predict)?
-function setMode(next) {
-  const wasLearning = learningOn;
-  mode = next;
-  store.set("mode", mode);
-  clearTimeout(typing); // a half-typed box must not overwrite a lesson
-  const learning = mode !== "explore";
-  learningOn = learning;
-  for (const b of modeSeg.querySelectorAll("button")) b.setAttribute("aria-checked", String(b.dataset.mode === mode));
-  learnPanel.hidden = !learning;
-  explorePanel.hidden = learning;
-  methodBox.hidden = mirrorSeg.hidden = !learning;
-  appEl.dataset.mode = mode;
-  predict.setActive(mode === "predict");
-  sideEl.dataset.mode = learning ? "learn" : "explore";
-  if (learning) { sideEl.removeAttribute("aria-labelledby"); sideEl.setAttribute("aria-label", "Lessons"); }
-  else { sideEl.removeAttribute("aria-label"); sideEl.setAttribute("aria-labelledby", "movesTitle"); }
-  placeTimeline();
-  if (learning) {
-    host.removeAttribute("data-stale");
-    if (!wasLearning) learn.activate();
-  } else {
-    learn.deactivate();
-    // back to the moves box, as the visitor left it
-    store.set("opts", { ...state.opts, roleSet: exploreRoleSet });
-    player.setStart(HOLDINGS[ROLE_SETS[exploreRoleSet].holding]);
-    player.setMoves([]);
-    readMoves();
-    drawError(state.error);
-  }
-  saveSel(learn.selection);
-}
-for (const b of modeSeg.querySelectorAll("button")) b.addEventListener("click", () => { if (b.dataset.mode !== mode) setMode(b.dataset.mode); });
-methodSel.addEventListener("change", () => learn.setMethod(methodSel.value));
-narrow.addEventListener("change", () => { setDrawer(false); placeTimeline(); });
-methodSel.value = learn.selection.method;
-setMode(mode);
-
-// The canvases' names follow the case and the position (accessible text, not displayed).
-function relabel() {
-  const name = mode === "explore" ? "" : learn.caseName;
-  for (const id in made) made[id].view.relabel?.(name, state);
-}
-
-// ── every change, once per frame ──
-store.on((s, dirty) => {
-  if (dirty.has("opts")) saveOptions();
-  transport.update(s);
-  timeline.update(s, dirty);
-  if (mode !== "explore") { learn.update(s); predict.update(s); }
-  updateLedger(s);
-  if (dirty.has("error") && mode === "explore") drawError(s.error);
-  for (const id in made) if (dock.isShown(id)) made[id].view.update?.(s, dirty);
-  if (["play", "seq", "camera", "mode", "opts", "trace"].some((k) => dirty.has(k))) relabel();
-});
-onThemeChange(() => store.touch("theme"));
-// The letters are drawn in mononoki: draw again once it has loaded.
-document.fonts.load("700 12px mononoki").then(() => store.touch("theme"), () => {});
-
-// ── the skip link and the offline light/dark switch ──
-document.getElementById("skip").addEventListener("click", () => (host.querySelector("[role='tab']") || host).focus());
-if (!window.SiteDesign) {
-  const btn = document.getElementById("btnTheme"), root = document.documentElement;
-  const name = () => (btn.textContent = root.dataset.theme === "light" ? "Dark" : "Light");
-  btn.hidden = false;
-  name();
-  btn.addEventListener("click", () => {
-    root.dataset.theme = root.dataset.theme === "light" ? "dark" : "light";
-    try { localStorage.setItem("cubetrace.theme", root.dataset.theme); } catch (e) { /* this visit only */ }
-    name();
-  });
-}
+if (place.mode === "explore") { s.lesson = resolve(s.sel); explore(); } else openCase(s.sel, { rung: place.rung, first: true });
