@@ -91,26 +91,31 @@ function arrowFor(view, move, size, avoid) {
 }
 
 // Where a piece's tag goes: straight out from the cube, clear of it.
-function tagAt(view, at, { w, h }, phone) {
+function tagAt(view, at, { w, h }, phone, keepOff) {
   const c = view.p([0, 0, 0]), p = outside(at, view, phone ? 30 : 42), side = p[0] < c[0] ? -1 : 1, sil = silhouette(view);
   p[0] = Math.max(34, Math.min(w - 34, p[0]));
   p[1] = Math.max(20, Math.min(h - 20, p[1]));
   const covers = () => [-26, 0, 26].some((x) => [-13, 13].some((y) => inside(sil, p[0] + x, p[1] + y)));
   while (covers() && p[0] > 34 && p[0] < w - 34) p[0] += side * 3;
+  if (keepOff && Math.abs(p[1] - keepOff[1]) < keepOff[2] + 6) { // beside the thumbnail, not on it
+    const [x, , r] = keepOff, off = r + 24;
+    if (Math.abs(p[0] - x) < off) p[0] = x < w / 2 ? x + off : x - off;
+  }
   return p;
 }
 
 /**
- * The stage: g = { ctx, w, h, pal }; p = paintCube's, and marks (js/moment.js):
+ * The stage: g = { ctx, w, h, pal }; p = paintCube's, keepOff ([x, y, radius] the arrow
+ * stays clear of: the thumbnail) and marks (js/moment.js):
  *   piece (the followed piece's id), hops ([{ pos, move, t }], its thread), knot (the thread
  *   is whole), home (a place, or null), point (a place pointed at), guess ({ pos, wrong }),
- *   arrow ({ move, solid }), names (name the marks), outlined (ids), phone.
+ *   arrow ({ move, solid }), names (name the marks), outlined (ids), bare (no tag), phone.
  */
 export function paintStage(g, p) {
   const { ctx, w, h, pal } = g, { view, turn, out = 0, marks: m } = p;
   const hits = paintCube(g, p);
   if (!m) return hits;
-  const mid = view.p([0, 0, 0]), avoid = [], size = [w, h];
+  const mid = view.p([0, 0, 0]), avoid = p.keepOff ? [p.keepOff] : [], size = [w, h];
   const around = (pos, draw, moving) => {
     const loop = slotOutline(pos, view, moving);
     if (loop) { path(ctx, loop); draw(); }
@@ -133,8 +138,8 @@ export function paintStage(g, p) {
     const loop = around(pos, () => cased(ctx, 3.6, { casing: 3.4 }), turn);
     if (loop) bead(ctx, at, m.knot ? 8 : 5.5, m.knot);
     // its tag, on a leader, once one of its colours faces away
-    if (!out && turnedAway(pos, view, turn)) {
-      const tag = tagAt(view, at, g, m.phone);
+    if (!out && !m.bare && turnedAway(pos, view, turn)) {
+      const tag = tagAt(view, at, g, m.phone, p.keepOff);
       path(ctx, [loop ? at : view.p(POS[pos].map((v) => v * 1.2)), tag], false);
       cased(ctx, 1.6, { casing: 2 });
       const [tw] = drawTag(ctx, pal, m.piece, tag[0], tag[1], m.phone ? 20 : 24, p.letters);
@@ -142,7 +147,7 @@ export function paintStage(g, p) {
     }
     // the arrow keeps clear of the tag's place before the turn and after it
     if (!out && m.arrow) for (const t of [0, 1]) {
-      const q = hop(pos, m.arrow.move, t, 1).at(-1), s = tagAt(view, view.p(q), g, m.phone);
+      const q = hop(pos, m.arrow.move, t, 1).at(-1), s = tagAt(view, view.p(q), g, m.phone, p.keepOff);
       avoid.push([Math.round(s[0]), Math.round(s[1]), 54]);
     }
   }

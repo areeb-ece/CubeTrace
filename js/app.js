@@ -9,7 +9,7 @@ import { moveText } from "./lib/moves.js";
 import { nextCase, resolve, turnOverBetween, validSel } from "./lib/lesson.js";
 import { caseRun, makeRun } from "./lib/run.js";
 import { askAbout, judge, units } from "./lib/predict.js";
-import { wrongKind } from "./lib/say.js";
+import { capital, wrongKind } from "./lib/say.js";
 import { VIEW_FOR, asking, asks, byHand, finished } from "./moment.js";
 import { caption, captionNodes } from "./caption.js";
 import { createPlayer } from "./player.js";
@@ -19,6 +19,7 @@ import { mountEntry } from "./entry.js";
 import { mountPicker } from "./picker.js";
 import { mountSheets } from "./sheets.js";
 import { twistTable } from "./views/twists.js";
+import { boundaries, nextStop, prevStop } from "./timing.js";
 import { readOptions, readPlace, saveOptions, savePlace } from "./prefs.js";
 
 const $ = (id) => document.getElementById(id);
@@ -67,8 +68,10 @@ function render() {
   attr(app, "data-bad", s.error);
   attr(app, "data-thumb", thumb);
 
-  $("caseStep").textContent = explore ? "" : s.lesson.step.name;
-  $("caseShort").textContent = explore ? "Your own moves" : s.lesson.name;
+  // the phone's header is short: an F2L name's first half goes with the step
+  const [half, rest] = explore ? [] : s.lesson.name.split(": ");
+  $("caseStep").textContent = explore ? "" : s.lesson.step.name + (rest ? `, ${half.toLowerCase()}` : "");
+  $("caseShort").textContent = explore ? "Your own moves" : rest ? capital(rest) : s.lesson.name;
   $("stepName").textContent = explore ? "" : s.lesson.step.name;
   $("caseName").textContent = explore ? "" : s.lesson.name;
   for (const b of document.querySelectorAll('[data-do="explore"]')) b.textContent = explore ? "Back to the case" : "Your own moves";
@@ -159,6 +162,12 @@ function step(dir) {
   if (s.error || (asks(s) && s.q)) return;
   if (dir > 0 && finished(s)) return;
   player.step(dir);
+}
+/** To where a chunk starts or ends. */
+function toStop(find) {
+  if (s.error || asks(s) || byHand(s)) return;
+  player.land();
+  player.jump(find(boundaries(s.run.chunks, s.run.n), s.pos));
 }
 function goTo(i) {
   if (asks(s)) { const u = unitOf(i); if (u) ask(u); else if (!i) ask(); return; }
@@ -311,6 +320,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === " ") toggle();
   else if (e.key === "ArrowLeft") step(-1);
   else if (e.key === "ArrowRight") step(1);
+  else if (e.key === "[" || e.key === "]") toStop(e.key === "]" ? nextStop : prevStop);
   else return;
   e.preventDefault();
 });

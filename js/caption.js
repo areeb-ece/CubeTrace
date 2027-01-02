@@ -22,7 +22,7 @@ export function caption(s, touch) {
     const [bold, text] = outcomeWords(q.phase, q.piece, to);
     return { big, bold, text, why: q.phase === "wrong" && q.to - q.from === 1 ? lesson(run.states[q.from], run.moves[q.from], q.piece, q.guess) : "" };
   }
-  if (!run.n) return {};
+  if (!run.n) return { start: true, piece: s.follow, lead: true };
   if (finished(s)) {
     if (!goalMet(s.lesson, run.states[run.n])) return { bold: "This algorithm didn't reach the step's goal from this case." };
     return { done: true, bold: "Finished", lines: run.restored ? ["Every solved piece that moved away is back."] : [] };

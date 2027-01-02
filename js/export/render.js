@@ -1,114 +1,125 @@
-// A saved image, drawn: the chosen views side by side, each drawn by the same paint
-// function that draws it on the page, with an optional title block and the credit line.
-// Nothing here draws a cube, a net or a layer itself (CLAUDE.md: paint functions only).
+// A saved picture, drawn: the chosen views side by side, each by the paint function that
+// draws it on the page, with the case's name and, for a whole case, its strip wrapped
+// underneath like a leaflet. Nothing here draws a cube itself.
 //
 // spec = { views: ["cube", "net", "ll"] (in the order to draw), width (pixels),
-//          theme ("current" | "dark" | "light" | any theme name), transparent,
-//          title: { name, alg } | null }
+//          theme ("current" | "dark" | "light"), transparent, name (or null),
+//          strip (the whole case), letter (a GIF: the move in the corner) }
 import { palette } from "../palette.js";
-import { paintCube, cubeProps } from "../views/cube.js";
-import { paintNet, netProps } from "../views/net.js";
-import { paintLL, llProps } from "../views/ll.js";
-import { layoutPicture, shapeOf, pixelSize, CREDIT, LAYOUT_WIDTH, PAD } from "../lib/picture.js";
+import { paintStage } from "../views/cube.js";
+import { paintNet } from "../views/net.js";
+import { paintTop } from "../views/top.js";
+import { frameView, paintHop, paintLineCube, paintLinePiece } from "../views/strip.js";
+import { flatMoment, stageMoment } from "../moment.js";
+import { alsoCarried } from "../lib/say.js";
+import { moveText } from "../lib/moves.js";
+import { spine } from "../lib/scene.js";
+import { LAYOUT_WIDTH, PAD, layoutPicture, pixelSize, shapeOf } from "../lib/picture.js";
 
-const LINE = 22, NAME_SIZE = 20, ALG_SIZE = 15, MAX_LINES = 3;
+const ZOOM = 1.45;          // the views' lines and marks, next to the page's
+const NAME = 56, SMALLEST = 38, LETTER = 84;
 
-/**
- * The page's store state as it is at one moment of the algorithm: `index` moves done and
- * the next one turned t of the way. Hover and Predict's question are left out: a picture
- * shows the position, not the pointer, and never gives an answer away.
- */
+// ── the moments a picture can show ──
+// The pointer, the names of the marks and a question are always left out: a picture shows
+// the cube, and never gives an answer away.
+const still = (s) => ({ ...s, hover: null, q: null, opts: { ...s.opts, names: false } });
+/** What is on the stage now. */
+export const nowState = (s) => still(s);
+/** The case before its first move. */
+export const startState = (s) => ({ ...still(s), rung: 0, pos: 0, anim: null, meet: false });
+/** `index` moves made and the next one turned t of the way, the layer lifted while it turns. */
 export function frameState(s, index, t) {
-  const states = s.trace.states, moves = s.seq.moves, turning = t > 0 && index < moves.length;
-  return {
-    ...s, mode: "learn", predict: null, hover: null, play: { ...s.play, index, t: turning ? t : 0 },
-    state: states[index], shown: { state: states[index], turn: turning ? { move: moves[index], t } : null },
-    guide: turning ? { move: moves[index], t, faint: false } : null,
-  };
-}
-/** The page as it is now: its own position, guides and all. */
-export function nowState(s) {
-  return { ...s, guide: s.mode === "predict" ? null : s.guide, mode: "learn", predict: null, hover: null };
+  const turning = t > 0 && index < s.run.n;
+  return { ...still(s), rung: 0, meet: false, pos: index, anim: turning ? { i: index, dir: 1, t, rise: Math.min(1, 4 * Math.min(t, 1 - t)) } : null };
 }
 
-// words wrapped to a width, at most `max` lines, the last ending in "…" if more would not fit
-function wrap(ctx, text, width, max) {
-  const words = text.split(/\s+/).filter(Boolean), lines = [];
-  let line = "", i = 0;
-  for (; i < words.length; i++) {
-    const next = line ? line + " " + words[i] : words[i];
-    if (line && ctx.measureText(next).width > width) {
-      if (lines.length === max - 1) break;
-      lines.push(line);
-      line = words[i];
-    } else line = next;
+/** The picture's colours. See-through, the cube keeps a rim, since it can land on anything. */
+function colours(spec) {
+  const pal = palette(spec.theme === "current" ? undefined : spec.theme);
+  return spec.transparent && !pal.rim ? { ...pal, rim: palette("dark").rim } : pal;
+}
+const font = (pal, size, weight = 700) => `${weight} ${size}px ${pal.font}`;
+
+/** The name's size and lines: one line if it fits, smaller if it must be, then two. */
+function nameBlock(ctx, spec, pal) {
+  if (!spec.name) return { lines: [], size: 0, height: spec.letter ? LETTER * 0.9 : 0 };
+  const room = LAYOUT_WIDTH - 2 * PAD - (spec.letter ? 170 : 0);
+  ctx.font = font(pal, NAME);
+  const size = Math.max(SMALLEST, Math.min(NAME, (NAME * room) / ctx.measureText(spec.name).width)), lines = [""];
+  ctx.font = font(pal, size);
+  for (const word of spec.name.split(" ")) {
+    const next = (lines.at(-1) + " " + word).trim();
+    if (lines.at(-1) && ctx.measureText(next).width > room) lines.push(word); else lines[lines.length - 1] = next;
   }
-  if (i < words.length) line = line.replace(/\s*\S*$/, "") + " …";
-  if (line) lines.push(line);
-  return lines;
+  return { lines, size, height: Math.max(lines.length * size * 1.2, spec.letter ? LETTER * 0.9 : 0) };
 }
 
-/** What the title block says and how tall it is, at the layout's scale. */
-function titleBlock(ctx, spec, pal) {
-  const t = spec.title;
-  if (!t || (!t.name && !t.alg)) return null;
-  ctx.font = `${ALG_SIZE}px ${pal.mono}`;
-  const alg = t.alg ? wrap(ctx, t.alg, LAYOUT_WIDTH - 2 * PAD, MAX_LINES) : [];
-  return { name: t.name || "", alg, height: (t.name ? NAME_SIZE + 6 : 0) + alg.length * LINE + 4 };
+/** Where everything goes, and the canvas's size in pixels: the same for every frame of a GIF. out: are the hidden faces out? */
+export function planPicture(canvas, spec, s, out = false) {
+  const ctx = canvas.getContext("2d", { willReadFrequently: true }), block = nameBlock(ctx, spec, colours(spec));
+  const layout = layoutPicture({ views: spec.views.map((id) => ({ id, shape: shapeOf(id, out) })), titleH: block.height, moves: spec.strip ? s.run.n : 0 });
+  return { layout, block, out, ...pixelSize(layout, spec.width) };
 }
 
-/** Where everything goes, and the canvas size in pixels. Same for every frame of a GIF. */
-export function planPicture(canvas, spec, s) {
-  const pal = palette(spec.theme), ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const block = titleBlock(ctx, spec, pal);
-  const mirrors = !!s.opts.mirrors;
-  const layout = layoutPicture({ views: spec.views.map((id) => ({ id, shape: shapeOf(id, mirrors) })), titleH: block?.height || 0 });
-  return { layout, block, ...pixelSize(layout, spec.width) };
-}
-
-export function renderFrame(canvas, spec, s, plan = planPicture(canvas, spec, s)) {
-  const { layout, block } = plan, pal = palette(spec.theme), ctx = canvas.getContext("2d", { willReadFrequently: true });
-  const scale = plan.width / layout.width;
+/** s: one of the moments above. look: how the cube is being looked at. */
+export function renderFrame(canvas, spec, s, plan, look) {
+  const { layout, block } = plan, pal = colours(spec), ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (canvas.width !== plan.width || canvas.height !== plan.height) { canvas.width = plan.width; canvas.height = plan.height; }
-  ctx.setTransform(scale, 0, 0, plan.height / layout.height, 0, 0);
+  ctx.setTransform(plan.width / layout.width, 0, 0, plan.height / layout.height, 0, 0);
   ctx.clearRect(0, 0, layout.width, layout.height);
-  if (!spec.transparent) { ctx.fillStyle = pal.bg; ctx.fillRect(0, 0, layout.width, layout.height); }
+  if (!spec.transparent) {
+    ctx.fillStyle = pal.stage;
+    ctx.fillRect(0, 0, layout.width, layout.height);
+    if (layout.band) { ctx.fillStyle = pal.band; ctx.fillRect(0, layout.band.y, layout.width, layout.height - layout.band.y); }
+  }
+  ctx.fillStyle = pal.ink;
   ctx.textBaseline = "alphabetic";
-
-  if (block && layout.title) {
-    let y = layout.title.y;
-    ctx.textAlign = "left";
-    if (block.name) {
-      ctx.font = `700 ${NAME_SIZE}px ${pal.text}`;
-      ctx.fillStyle = pal.ink;
-      ctx.fillText(block.name, PAD, y + NAME_SIZE);
-      y += NAME_SIZE + 6;
-    }
-    ctx.font = `${ALG_SIZE}px ${pal.mono}`;
-    ctx.fillStyle = pal.ink2;
-    for (const line of block.alg) { ctx.fillText(line, PAD, y + ALG_SIZE + 2); y += LINE; }
+  ctx.textAlign = "left";
+  ctx.font = font(pal, block.size);
+  block.lines.forEach((text, i) => ctx.fillText(text, PAD, layout.title.y + block.size * (0.92 + i * 1.2)));
+  const turning = s.anim ? s.anim.i : s.pos - 1;
+  if (spec.letter && turning >= 0) {
+    ctx.textAlign = "right";
+    ctx.font = font(pal, LETTER);
+    ctx.fillText(moveText(s.run.moves[turning]), LAYOUT_WIDTH - PAD, layout.title.y + LETTER * 0.8);
   }
 
-  for (const c of layout.cells) {
-    if (!spec.transparent) { ctx.fillStyle = pal.sheet; ctx.beginPath(); ctx.roundRect(c.x, c.y, c.w, c.h, 10); ctx.fill(); }
+  layout.cells.forEach((c, i) => {
     ctx.save();
-    ctx.beginPath(); ctx.rect(c.x, c.y, c.w, c.h); ctx.clip();
+    ctx.beginPath();
+    ctx.rect(c.x, c.y, c.w, c.h);
+    ctx.clip();
     ctx.translate(c.x, c.y);
-    const g = { ctx, w: c.w, h: c.h, pal };
-    if (c.id === "cube") paintCube(g, s.shown.state, cubeProps(s));
-    else if (c.id === "net") paintNet(g, s.state, netProps(s));
-    else { const f = llProps(s); paintLL(g, f.state, f.props); }
+    ctx.scale(ZOOM, ZOOM);
+    const g = { ctx, w: c.w / ZOOM, h: c.h / ZOOM, pal };
+    if (c.id === "cube") {
+      const p = stageMoment(s, g.w, g.h, { out: plan.out ? 1 : 0, look });
+      if (spec.strip) { p.turn = null; p.marks.arrow = null; } // the strip says what comes next
+      paintStage(g, p);
+    } else if (c.id === "net") paintNet(g, flatMoment(s, "net", !i));
+    else paintTop(g, flatMoment(s, "top", !i));
     ctx.restore();
-  }
+  });
 
-  // the credit, bottom right
-  const y = layout.credit.y + layout.credit.h / 2 + 1;
-  ctx.textBaseline = "middle";
-  ctx.font = `12px ${pal.mono}`;
-  const siteW = ctx.measureText(CREDIT).width;
-  ctx.textAlign = "left"; ctx.fillStyle = pal.accent;
-  ctx.fillText(CREDIT, layout.width - PAD - siteW, y);
-  ctx.font = `700 12px ${pal.text}`; ctx.fillStyle = pal.ink2; ctx.textAlign = "right";
-  ctx.fillText("made by areeb · ", layout.width - PAD - siteW, y);
+  layout.frames.forEach((f, i) => paintFrame({ ctx, pal }, s, f, i + 1));
   return canvas;
+}
+
+/** One move of the strip, with its own hop: a thread can't run round a corner. */
+function paintFrame(g, s, f, i) {
+  const { ctx, pal } = g, { run, follow } = s, move = run.moves[i - 1], x = f.x + f.w / 2, pic = Math.min(f.w * 0.9, 132);
+  ctx.fillStyle = pal.ink;
+  ctx.textAlign = "center";
+  ctx.textBaseline = "alphabetic";
+  ctx.font = font(pal, Math.min(40, f.w * 0.42));
+  ctx.fillText(moveText(move), x, f.y + 44);
+  const view = frameView(x, f.y + 122, pic), at = run.states[i].pos[follow], end = view.p(spine(at));
+  paintLineCube(g, view, move);
+  for (const c of alsoCarried(run, i, follow)) paintLinePiece(g, view, run.states[i], c.id, s.opts.letters);
+  paintLinePiece(g, view, run.states[i], follow, s.opts.letters);
+  if (run.states[i - 1].pos[follow] !== at) paintHop(g, view, run.states[i - 1].pos[follow], move, pic / 110);
+  ctx.beginPath();
+  ctx.arc(end[0], end[1], pic / 26, 0, 7);
+  ctx.fillStyle = pal.ink;
+  ctx.fill();
 }

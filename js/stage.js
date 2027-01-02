@@ -27,7 +27,7 @@ const VIEW_NAME = { cube: "The cube", net: "The cube flattened, every sticker at
  */
 export function mountStage(els, s, layout, act) {
   const look = { yaw: 0, pitch: 0, roll: 0 };
-  let out = 0, outTo = 0, held = false, stop = () => {}, slide = () => {}, hits = { main: [], side: [] };
+  let thumbBox = null, out = 0, outTo = 0, held = false, stop = () => {}, slide = () => {}, hits = { main: [], side: [] };
 
   /** Draws one view filling a canvas. */
   function paint(g, kind, main) {
@@ -35,7 +35,7 @@ export function mountStage(els, s, layout, act) {
     if (kind === "net") return paintNet(g, { ...flatMoment(s, "net", main), plain: !main && thumb, margin: main ? Math.max(20, (g.h - 620) / 2, (g.w - 820) / 2) : undefined });
     if (kind === "top") return paintTop(g, { ...flatMoment(s, "top", main), plain: !main && thumb, margin: main ? Math.max(20, (Math.min(g.w, g.h) - 340) / 2) : undefined });
     if (kind === "twists") { paintTwistThumb(g, flatMoment(s, "net", false).state, s.run.holding); return []; }
-    if (main) return paintStage(g, stageMoment(s, g.w, g.h, { phone, out, look, held }));
+    if (main) return paintStage(g, { ...stageMoment(s, g.w, g.h, { phone, out, look, held }), keepOff: thumbBox });
     const p = flatMoment(s, "cube", false);
     return paintCube(g, { ...p, view: projector({ camera: DEFAULT_CAMERA, unit: Math.min(g.w, g.h) / 5, cx: g.w / 2, cy: g.h / 2 }), rim: 1.5 });
   }
@@ -46,9 +46,11 @@ export function mountStage(els, s, layout, act) {
   }
   /** What the canvases are called, and whether the hidden faces should be out. */
   function render() {
-    const { beside, out: want } = layout(), name = VIEW_NAME[s.view];
+    const { beside, thumb, out: want } = layout(), name = VIEW_NAME[s.view];
     els.main.setAttribute("aria-label", asking(s) ? `${name}. Arrow keys choose a place, Enter answers.` : s.view === "cube" ? `${name}. Arrow keys look around it, 0 goes back.` : `${name}.`);
     if (beside) els.side.setAttribute("aria-label", canvasName(VIEW_NAME[beside], "", s.anim ? s.anim.i : s.pos, s.anim ? 0.5 : 0, s.run.n));
+    thumbBox = null;
+    if (thumb && beside) { const a = els.main.getBoundingClientRect(), b = els.side.getBoundingClientRect(); thumbBox = [(b.left + b.right) / 2 - a.left, (b.top + b.bottom) / 2 - a.top, b.width / 2 + 12].map(Math.round); }
     if (want === outTo) return;
     outTo = want;
     slide();
@@ -159,5 +161,9 @@ export function mountStage(els, s, layout, act) {
   });
   els.main.addEventListener("blur", () => point(null));
 
-  return { draw, render, turnOver, paint };
+  return {
+    draw, render, turnOver,
+    /** How the cube is being looked at, for a picture of it. */
+    look: () => ({ yaw: look.yaw, pitch: look.pitch }),
+  };
 }

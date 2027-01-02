@@ -81,7 +81,7 @@ function f2lStep() {
 
 function ollStep() {
   const cases = [];
-  for (const g of OLL_GROUPS) for (const n of g.cases) cases.push(build({ id: `oll-${n}`, number: n, name: OCLL_NAMES[n] ? `OLL ${n} (${OCLL_NAMES[n]})` : `OLL ${n}`, alg: OLL[n], group: g.id, recognition: g.note }, "yellowUp"));
+  for (const g of OLL_GROUPS) for (const n of g.cases) cases.push(build({ id: `oll-${n}`, number: n, name: OCLL_NAMES[n] ? `OLL ${n} (${OCLL_NAMES[n]})` : `OLL ${n}`, label: OCLL_NAMES[n] ? `${n} ${OCLL_NAMES[n]}` : String(n), alg: OLL[n], group: g.id, recognition: g.note }, "yellowUp"));
   return { ...CFOP_STEPS.oll, groups: OLL_GROUPS.map(({ id, name }) => ({ id, name })), cases };
 }
 function oll2Step() {
@@ -91,7 +91,7 @@ function oll2Step() {
   return { ...CFOP_STEPS.oll2, groups: [{ id: "edges", name: "Edges: the yellow cross" }, { id: "corners", name: "Corners" }], cases: [...edges, ...corners] };
 }
 function pllStep() {
-  return { ...CFOP_STEPS.pll, cases: PLL.map((c) => build({ ...c, id: `pll-${c.id}`, name: `${c.id} perm`, group: c.kind }, "yellowUp")), groups: [{ id: "edges", name: "Edges only" }, { id: "corners", name: "Corners only" }, { id: "both", name: "Corners and edges" }] };
+  return { ...CFOP_STEPS.pll, cases: PLL.map((c) => build({ ...c, id: `pll-${c.id}`, name: `${c.id} perm`, label: c.id, group: c.kind }, "yellowUp")), groups: [{ id: "edges", name: "Edges only" }, { id: "corners", name: "Corners only" }, { id: "both", name: "Corners and edges" }] };
 }
 function pll2Step() {
   const cases = PLL_2LOOK.map((c) => build({ ...c, id: `pll2-${c.id}`, group: c.id.startsWith("corners") ? "corners" : "edges", goal: c.id.startsWith("corners") ? "pll-corners" : "solved", also: `pll-${c.same}` }, "yellowUp"));

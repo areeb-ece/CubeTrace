@@ -1,7 +1,7 @@
 // The numbers behind Save image: the layout of views on the sheet, and the frames of a GIF.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { layoutPicture, gifPlan, pixelSize, shapeOf, LAYOUT_WIDTH, PAD, GAP, FOOT, HOLD } from "../js/lib/picture.js";
+import { layoutPicture, gifPlan, pixelSize, shapeOf, stripRows, LAYOUT_WIDTH, PAD, GAP, HOLD, ROW, MOST_MOVES, WIDTHS } from "../js/lib/picture.js";
 
 const three = [{ id: "cube", shape: shapeOf("cube") }, { id: "net", shape: shapeOf("net") }, { id: "ll", shape: shapeOf("ll") }];
 
@@ -26,19 +26,32 @@ test("each view is as wide as its shape says", () => {
 
 test("one view alone is capped in height and centred", () => {
   const l = layoutPicture({ views: [three[0]] });
-  assert.ok(l.cells[0].h <= LAYOUT_WIDTH * 0.62 + 1e-9);
+  assert.ok(l.cells[0].h <= LAYOUT_WIDTH * 0.56 + 1e-9);
   const left = l.cells[0].x, right = l.width - (l.cells[0].x + l.cells[0].w);
   assert.ok(Math.abs(left - right) < 1e-6);
 });
 
-test("a title block pushes the views down and the credit sits under them", () => {
+test("a title pushes the views down, and nothing is written under them", () => {
   const bare = layoutPicture({ views: three }), titled = layoutPicture({ views: three, titleH: 60 });
   assert.equal(titled.title.h, 60);
   assert.ok(titled.cells[0].y >= titled.title.y + 60 + GAP - 1e-9);
   assert.equal(bare.title, null);
   assert.ok(Math.abs(titled.height - bare.height - (60 + GAP)) <= 1);
-  assert.ok(titled.credit.y >= titled.cells[0].y + titled.cells[0].h);
-  assert.ok(titled.credit.y + FOOT <= titled.height);
+  assert.equal(titled.band, null);
+  assert.deepEqual(Object.keys(titled).sort(), ["band", "cells", "frames", "height", "title", "width"], "no credit, address or date");
+});
+
+test("a whole case wraps like a leaflet: two rows up to 16 moves, three above", () => {
+  assert.deepEqual([1, 4, 5, 8, 16, 17, 24].map((n) => stripRows(n).rows), [1, 1, 2, 2, 2, 3, 3]);
+  for (const n of [1, 4, 7, 8, 16, 21, 40, MOST_MOVES]) {
+    const l = layoutPicture({ views: [three[0]], titleH: 60, moves: n });
+    assert.equal(l.frames.length, n);
+    assert.ok(l.band.y >= l.cells[0].y + l.cells[0].h, "the strip is under the cube");
+    for (const f of l.frames) assert.ok(f.x >= PAD - 1e-9 && f.x + f.w <= l.width - PAD + 1e-6 && f.y >= l.band.y && f.y + ROW <= l.height, "every frame is on the picture");
+    for (let i = 1; i < n; i++) { const [a, b] = [l.frames[i - 1], l.frames[i]]; assert.ok(b.y > a.y ? b.x < a.x || n === 1 : b.x >= a.x + a.w - 1e-9, "read left to right, then down"); }
+  }
+  // the longest still fits a canvas at the largest size (browsers stop at 16384 pixels)
+  assert.ok(pixelSize(layoutPicture({ views: [three[0]], titleH: 140, moves: MOST_MOVES }), WIDTHS.png.l).height < 16384);
 });
 
 test("no views is an empty sheet, not an error", () => {
